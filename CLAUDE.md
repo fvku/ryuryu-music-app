@@ -149,7 +149,7 @@ Release Master の `memo`（旧playlist）列に「そのアルバムがどの�
 
 ## AOTY 決選投票（/aoty）
 
-2026年末のAOTY最終選考用（2026-12-01〜）。Release Master と同じファイルの「AOTY洋楽_決選投票」（gid 277011444）「AOTY邦楽_決選投票」（gid 734357346）が対象。コアは `lib/aoty-vote.ts`（読み方・書き込み内容）と `lib/aoty-vote-store.ts`（通信）、API は `/api/aoty-vote`（`guardMember`）。
+2026年末のAOTY最終選考用（2026-12-01〜）。Release Master と同じファイルの「AOTY洋楽_決選投票」（gid 277011444）「AOTY邦楽_決選投票」（gid 734357346）が対象。コアは `lib/aoty-vote.ts`（読み方・書き込み内容）と `lib/aoty-vote-store.ts`（通信）、API は `/api/aoty-vote`（`guardMember`）。入口はマイページ上部の2枚のカードの下にまたがるカード（`components/mypage/ProfileHeader.tsx`。期間限定なので、投票が終わったら消す）。
 
 - 6人それぞれが候補の**全作品**に1位からの順位を付け、見出しが自分の名前の列（G〜L）に書く。メンバー名の見出しは2回出てくるので、1回目＝順位、2回目（V〜AA）＝短評として読む
 - 評価点（M列）は提出のたびに `=IF(COUNT(G:L)=0,"",SUM(G:L))` を入れ直す。合計が少ないほど上位で、洋楽は上位15枚、邦楽は上位9枚が最終

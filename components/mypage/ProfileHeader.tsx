@@ -14,7 +14,6 @@ interface ProfileHeaderProps {
 const WORK_LINKS = [
   { href: "/weekly", label: "Weekly作業", description: "金曜19時投稿の準備（取り込み・更新・振り分け）" },
   { href: "/generator", label: "投稿画像ジェネレーター", description: "Weekly・Monthly・Japan・Saved Tracksの投稿画像をつくる" },
-  { href: "/aoty", label: "AOTY 決選投票", description: "洋楽・邦楽の候補に1位から順位を付けて提出する" },
 ];
 
 const CARD = "rounded-xl px-3 py-3 border flex items-center gap-2.5 min-w-0";
@@ -23,6 +22,7 @@ const CARD = "rounded-xl px-3 py-3 border flex items-center gap-2.5 min-w-0";
  * マイページ上部のカード2枚。
  * 左：投稿作業（タップで Weekly作業・画像ジェネレーター等の入口が開く）
  * 右：プロフィール（アイコン・メンバー名・設定リンク）
+ * 下：AOTY 決選投票（2枚にまたがる。期間限定）
  */
 export default function ProfileHeader({ session }: ProfileHeaderProps) {
   const [open, setOpen] = useState(false);
@@ -77,6 +77,25 @@ export default function ProfileHeader({ session }: ProfileHeaderProps) {
             </svg>
           </Link>
         </div>
+
+        {/* AOTY 決選投票の入口（2026年末の期間限定）。投票が終わったらこの Link ごと消す */}
+        <Link
+          href="/aoty"
+          className={`${CARD} col-span-2 transition-colors hover:bg-white/5`}
+          style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
+        >
+          <span className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0" style={{ backgroundColor: "rgba(139,92,246,0.15)", color: "var(--accent)" }}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z" />
+              <path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3" />
+            </svg>
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block font-bold text-sm truncate" style={{ color: "var(--text-primary)" }}>AOTY 決選投票</span>
+            <span className="block text-xs truncate" style={{ color: "var(--text-secondary)" }}>洋楽・邦楽の候補に順位を付けて提出する</span>
+          </span>
+          <span className="flex-shrink-0" style={{ color: "var(--text-secondary)" }}>›</span>
+        </Link>
       </div>
 
       {open && (
