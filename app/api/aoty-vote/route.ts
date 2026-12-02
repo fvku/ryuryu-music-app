@@ -27,7 +27,7 @@ function viewOf(kind: AotyKind, tab: AotyTab, member: string) {
       myComment: a.comments[member] ?? "",
       myScore: scoreOf(a.comments[member] ?? ""),
     })),
-    order: initialOrder(tab, member),
+    ...initialOrder(tab, member),
     myState: submitStateOf(tab, member),
     members: MEMBER_SHORT_NAMES.map((name) => ({ name, state: submitStateOf(tab, name) })),
   };
@@ -61,18 +61,18 @@ export async function POST(req: Request) {
   const member = memberOf(gate.email);
   if (!member) return NextResponse.json({ error: "メンバーの列が見つかりません" }, { status: 403, headers: NO_STORE });
 
-  const body = (await req.json().catch(() => null)) as { kind?: unknown; order?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { kind?: unknown; order?: unknown; declined?: unknown } | null;
   const kind = body?.kind;
   if (!isAotyKind(kind)) return NextResponse.json({ error: "kind は western か japanese" }, { status: 400, headers: NO_STORE });
 
   try {
     // 書く直前に読み直し、行をUIDで引き当てる（シートで並べ替えられていてもずれない）
     const { title, tab } = await readAotyTab(kind, true);
-    const checked = validateOrder(tab, body?.order);
+    const checked = validateOrder(tab, body?.order, body?.declined ?? []);
     if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 409, headers: NO_STORE });
 
-    await writeAotyRanks(title, tab, member, checked.order);
-    await logAdminAction(gate.email, "aoty-vote", "ok", { kind, count: checked.order.length });
+    await writeAotyRanks(title, tab, member, checked.order, checked.declined);
+    await logAdminAction(gate.email, "aoty-vote", "ok", { kind, ranked: checked.order.length, declined: checked.declined.length });
 
     const { tab: after } = await readAotyTab(kind);
     return NextResponse.json(viewOf(kind, after, member), { headers: NO_STORE });

@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * AOTY 決選投票。6人それぞれが、候補の全作品に1位から順位を付けて提出する。
- * 提出した順位はシートの決選投票タブの自分の列（G〜L）に入り、評価点（M列）は6人の合計になる。
- * 合計が少ない上位（洋楽15枚・邦楽9枚）が最終に選ばれる。
+ * AOTY 決選投票。6人それぞれが、候補の作品に1位から順位を付けて提出する。
+ * 聞いていない作品は「辞退」にでき、順位を付けない（シートには「辞退」と入る）。
+ * 提出した順位はシートの決選投票タブの自分の列（G〜L）に入り、評価点（M列）は順位を付けた人の平均になる。
+ * 平均が小さい上位（洋楽15枚・邦楽9枚）が最終に選ばれる。
  * ほかの人の順位は見せない（提出したかどうかだけ）。
  */
 
@@ -24,6 +25,7 @@ interface View {
   member: string;
   albums: RankAlbum[];
   order: string[];
+  declined: string[];
   myState: SubmitState;
   members: { name: string; state: SubmitState }[];
 }
@@ -45,6 +47,17 @@ function sameOrder(a: string[], b: string[]) {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
+interface Draft {
+  order: string[];
+  declined: string[];
+}
+
+function isDraft(v: unknown, uids: string[]): v is Draft {
+  if (!v || typeof v !== "object") return false;
+  const d = v as Partial<Draft>;
+  return Array.isArray(d.order) && Array.isArray(d.declined) && isPermutationOf([...d.order, ...d.declined], uids);
+}
+
 function isPermutationOf(candidate: unknown, uids: string[]): candidate is string[] {
   if (!Array.isArray(candidate) || candidate.length !== uids.length) return false;
   const set = new Set(uids);
@@ -61,6 +74,7 @@ export default function AotyVotePage() {
   const [kind, setKind] = useState<Kind | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [order, setOrder] = useState<string[]>([]);
+  const [declined, setDeclined] = useState<string[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -84,14 +98,17 @@ export default function AotyVotePage() {
     try {
       const v = await fetchJsonOrThrow<View>(`/api/aoty-vote?kind=${k}`, { cache: "no-store" });
       if (request !== requestRef.current) return;
-      const draft = loadDraft<string[]>(draftKeyOf(k, v.member));
+      const draft = loadDraft<unknown>(draftKeyOf(k, v.member));
       const uids = v.albums.map((a) => a.uid);
-      if (draft && isPermutationOf(draft.value, uids) && !sameOrder(draft.value, v.order)) {
-        setOrder(draft.value);
+      if (draft && isDraft(draft.value, uids) && !(sameOrder(draft.value.order, v.order) && sameOrder(draft.value.declined, v.declined))) {
+        setOrder(draft.value.order);
+        setDeclined(draft.value.declined);
         setRestored(true);
       } else {
+        // 作品数が変わった・形式が古い（辞退の無い頃の）下書きは捨てる
         if (draft) clearDraft(draftKeyOf(k, v.member));
         setOrder(v.order);
+        setDeclined(v.declined);
       }
       setView(v);
     } catch (e) {
@@ -105,15 +122,15 @@ export default function AotyVotePage() {
     if (kind) void load(kind);
   }, [kind, load]);
 
-  const dirty = !!view && !sameOrder(order, view.order);
+  const dirty = !!view && !(sameOrder(order, view.order) && sameOrder(declined, view.declined));
 
   // 並べ替えの途中は端末に退避する（タブの切り替え・再読み込みで消えないように）
   useEffect(() => {
     if (!view) return;
     const key = draftKeyOf(view.kind, view.member);
-    if (dirty) saveDraft(key, order);
+    if (dirty) saveDraft<Draft>(key, { order, declined });
     else clearDraft(key);
-  }, [order, dirty, view]);
+  }, [order, declined, dirty, view]);
 
   useUnsavedGuard(dirty, () => {});
 
@@ -125,6 +142,7 @@ export default function AotyVotePage() {
 
   const albumsByUid = useMemo(() => new Map((view?.albums ?? []).map((a) => [a.uid, a])), [view]);
   const ordered = useMemo(() => order.map((u) => albumsByUid.get(u)).filter((a): a is RankAlbum => !!a), [order, albumsByUid]);
+  const declinedAlbums = useMemo(() => declined.map((u) => albumsByUid.get(u)).filter((a): a is RankAlbum => !!a), [declined, albumsByUid]);
 
   const submit = async () => {
     if (!view) return;
@@ -134,7 +152,7 @@ export default function AotyVotePage() {
       const res = await fetch("/api/aoty-vote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: view.kind, order }),
+        body: JSON.stringify({ kind: view.kind, order, declined }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error ?? `保存に失敗しました（${res.status}）`);
@@ -142,6 +160,7 @@ export default function AotyVotePage() {
       clearDraft(draftKeyOf(view.kind, view.member));
       setView(next);
       setOrder(next.order);
+      setDeclined(next.declined);
       setRestored(false);
       setMessage({ tone: "ok", text: `提出しました。シートの ${next.member} 列に順位を書き込みました。` });
     } catch (e) {
@@ -154,8 +173,20 @@ export default function AotyVotePage() {
   const discardDraft = () => {
     if (!view) return;
     setOrder(view.order);
+    setDeclined(view.declined);
     setRestored(false);
   };
+
+  const counts = declined.length > 0 ? `順位 ${order.length}作・辞退 ${declined.length}作。` : "";
+  const statusText = !view
+    ? ""
+    : dirty
+      ? `${counts}まだ提出していません`
+      : view.myState === "submitted"
+        ? `提出済みです。${counts}並べ替えて出し直せます`
+        : view.myState === "partial"
+          ? "順位の無い作品があります。並びを確かめて提出してください"
+          : `${counts}まだ提出していません`;
 
   const submittedCount = view?.members.filter((m) => m.state === "submitted").length ?? 0;
 
@@ -199,11 +230,13 @@ export default function AotyVotePage() {
         <>
           <details className="mt-3 text-xs" style={{ color: "var(--text-secondary)" }}>
             <summary className="cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
-              全{view.albums.length}作に順位 → 6人の合計が少ない上位{view.picks}枚が最終
+              全{view.albums.length}作に順位 → 平均順位が小さい上位{view.picks}枚が最終
               <span className="ml-1 underline decoration-dotted underline-offset-2">くわしく</span>
             </summary>
             <p className="mt-2 leading-relaxed">
               右端の三本線をドラッグするか、左の数字を押して行き先の順位を選びます。
+              聞いていない作品は、左の数字から「辞退」を選ぶと順位を付けずに一番下へ移ります（戻すこともできます）。
+              最終は、順位を付けた人の平均順位で決まります（辞退は計算に入りません）。
               上位{view.picks}位までは数字が紫になります。最初は自分の点数が高い順です。
               ほかの人の順位は見えません。提出は何度でもやり直せます。
             </p>
@@ -231,7 +264,12 @@ export default function AotyVotePage() {
             </div>
           )}
 
-          <RankList albums={ordered} picks={view.picks} onChange={(uids) => { setOrder(uids); setMessage(null); }} />
+          <RankList
+            albums={ordered}
+            declinedAlbums={declinedAlbums}
+            picks={view.picks}
+            onChange={(nextOrder, nextDeclined) => { setOrder(nextOrder); setDeclined(nextDeclined); setMessage(null); }}
+          />
 
           <div
             className="sticky mt-4 rounded-xl border p-3 flex items-center gap-3"
@@ -243,14 +281,7 @@ export default function AotyVotePage() {
             }}
           >
             <p className="min-w-0 flex-1 text-xs" style={{ color: message?.tone === "error" ? DANGER : message ? OK : "var(--text-secondary)" }}>
-              {message?.text ??
-                (dirty
-                  ? "並べ替えはまだ提出していません"
-                  : view.myState === "submitted"
-                    ? "提出済みです。並べ替えて出し直せます"
-                    : view.myState === "partial"
-                      ? "順位の無い作品があります。並びを確かめて提出してください"
-                      : "まだ提出していません")}
+              {message?.text ?? statusText}
             </p>
             <button
               onClick={() => void submit()}

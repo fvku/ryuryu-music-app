@@ -73,7 +73,20 @@ describe("提出状況と最初の並び", () => {
   });
 
   it("記入済みの順位があればその順、順位の無い作品は後ろ", () => {
-    expect(initialOrder(tab, "Kohei")).toEqual(["b", "a", "c"]);
+    expect(initialOrder(tab, "Kohei")).toEqual({ order: ["b", "a", "c"], declined: [] });
+  });
+
+  it("辞退は順位の並びから外し、シートの並びで別に返す。辞退も記入済みに数える", () => {
+    const t = parseAotyTab([
+      HEADER,
+      row({ title: "A", uid: "a", ranks: ["", "", "辞退"] }),
+      row({ title: "B", uid: "b", ranks: ["", "", 1] }),
+      row({ title: "C", uid: "c", ranks: ["", "", "辞退"] }),
+    ]);
+    expect(t.albums[0].declined.Kohei).toBe(true);
+    expect(t.albums[0].ranks.Kohei).toBeNull();
+    expect(initialOrder(t, "Kohei")).toEqual({ order: ["b"], declined: ["a", "c"] });
+    expect(submitStateOf(t, "Kohei")).toBe("submitted");
   });
 
   it("順位が無ければ自分の点数の高い順、点数なしはシートの並びで後ろ", () => {
@@ -83,7 +96,7 @@ describe("提出状況と最初の並び", () => {
       row({ title: "B", uid: "b", kohei: "7.5 いい" }),
       row({ title: "C", uid: "c", kohei: "9" }),
     ]);
-    expect(initialOrder(t, "Kohei")).toEqual(["c", "b", "a"]);
+    expect(initialOrder(t, "Kohei")).toEqual({ order: ["c", "b", "a"], declined: [] });
   });
 });
 
@@ -96,20 +109,32 @@ describe("提出と書き込み", () => {
     expect(validateOrder(tab, ["a", "a"]).ok).toBe(false);
     expect(validateOrder(tab, ["a", "x"]).ok).toBe(false);
     expect(validateOrder(tab, "a").ok).toBe(false);
+    expect(validateOrder(tab, ["b"], ["a"]).ok).toBe(true);
+    expect(validateOrder(tab, [], ["a", "b"]).ok).toBe(true);
+    expect(validateOrder(tab, ["a"], ["a", "b"]).ok).toBe(false);
+    expect(validateOrder(tab, ["a", "b"], "x").ok).toBe(false);
   });
 
-  it("自分の列に順位、評価点の列にG〜Lの合計の数式を、UIDの行へ書く", () => {
-    const writes = buildRankWrites(tab, "Kohei", ["b", "a"], "AOTY洋楽_決選投票");
+  it("自分の列に順位、評価点の列にG〜Lの平均の数式を、UIDの行へ書く", () => {
+    const writes = buildRankWrites(tab, "Kohei", ["b", "a"], [], "AOTY洋楽_決選投票");
     expect(writes).toEqual([
       { range: "'AOTY洋楽_決選投票'!I3", values: [[1]] },
-      { range: "'AOTY洋楽_決選投票'!M3", values: [['=IF(COUNT(G3:L3)=0,"",SUM(G3:L3))']] },
+      { range: "'AOTY洋楽_決選投票'!M3", values: [['=IF(COUNT(G3:L3)=0,"",AVERAGE(G3:L3))']] },
       { range: "'AOTY洋楽_決選投票'!I2", values: [[2]] },
-      { range: "'AOTY洋楽_決選投票'!M2", values: [['=IF(COUNT(G2:L2)=0,"",SUM(G2:L2))']] },
+      { range: "'AOTY洋楽_決選投票'!M2", values: [['=IF(COUNT(G2:L2)=0,"",AVERAGE(G2:L2))']] },
+    ]);
+  });
+
+  it("辞退した作品には「辞退」と書き、順位は残りで1から振る", () => {
+    const writes = buildRankWrites(tab, "Kohei", ["b"], ["a"], "T");
+    expect(writes.filter((w) => w.range.includes("!I"))).toEqual([
+      { range: "'T'!I3", values: [[1]] },
+      { range: "'T'!I2", values: [["辞退"]] },
     ]);
   });
 
   it("順位の列が離れていても合計の数式は6人分", () => {
     const t = { ...tab, rankCol: { ...tab.rankCol, Kaede: 20 } };
-    expect(totalFormula(t, 5)).toBe('=IF(COUNT(G5,H5,I5,J5,K5,U5)=0,"",SUM(G5,H5,I5,J5,K5,U5))');
+    expect(totalFormula(t, 5)).toBe('=IF(COUNT(G5,H5,I5,J5,K5,U5)=0,"",AVERAGE(G5,H5,I5,J5,K5,U5))');
   });
 });
