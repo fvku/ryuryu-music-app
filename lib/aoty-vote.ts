@@ -2,8 +2,10 @@
  * AOTY決選投票（洋楽・邦楽）の順位付け。
  *
  * Release Master と同じファイルの「AOTY洋楽_決選投票」「AOTY邦楽_決選投票」タブが対象。
- * 6人がそれぞれ全作品に1位からの順位を付け、見出しがメンバー名の列（G〜L）に書く。
- * 評価点（M列）は6人の順位の合計で、少ないほど上位。洋楽は上位15枚、邦楽は上位9枚を最終に選ぶ。
+ * 6人がそれぞれ作品に1位から順位を付け、見出しがメンバー名の列（G〜L）に書く。
+ * 聞いていない作品は「辞退」として順位を付けない（セルに「辞退」と書く）。
+ * 評価点（M列）は順位を付けた人の平均で、小さいほど上位。洋楽は上位15枚、邦楽は上位9枚を最終に選ぶ。
+ * 合計にしないのは、辞退の多い作品ほど合計が小さくなり上位に来てしまうため。
  *
  * ここはシートの値の読み方と、書き込み内容の組み立てだけ（通信しない）。
  * 通信は lib/aoty-vote-store.ts。
@@ -20,6 +22,9 @@ export const AOTY_TABS: Record<AotyKind, { sheetId: number; label: string; picks
   japanese: { sheetId: 734357346, label: "邦楽", picks: 9 },
 };
 
+/** 順位を付けない作品のセルに書く値 */
+export const DECLINE = "辞退";
+
 export function isAotyKind(v: unknown): v is AotyKind {
   return v === "western" || v === "japanese";
 }
@@ -32,8 +37,10 @@ export interface AotyAlbum {
   date: string;
   coverUrl: string;
   spotifyUrl: string;
-  /** メンバー名 → 順位（未記入・数値でなければ null） */
+  /** メンバー名 → 順位（未記入・辞退・数値でなければ null） */
   ranks: Record<string, number | null>;
+  /** メンバー名 → 辞退したか */
+  declined: Record<string, boolean>;
   /** メンバー名 → 短評（V〜AA列。「8.5 とてもよい」のような点数＋コメント） */
   comments: Record<string, string>;
 }
@@ -95,9 +102,12 @@ export function parseAotyTab(values: string[][]): AotyTab {
     if (seen.has(uid)) throw new Error(`UIDが重複しています: ${uid}（${title}）`);
     seen.add(uid);
     const ranks: Record<string, number | null> = {};
+    const declined: Record<string, boolean> = {};
     const comments: Record<string, string> = {};
     for (const m of MEMBER_SHORT_NAMES) {
-      ranks[m] = parseRank(cell(row, rankCol[m]));
+      const raw = cell(row, rankCol[m]);
+      ranks[m] = parseRank(raw);
+      declined[m] = raw === DECLINE;
       comments[m] = cell(row, commentCol[m]);
     }
     albums.push({
@@ -110,6 +120,7 @@ export function parseAotyTab(values: string[][]): AotyTab {
       coverUrl: (row ?? []).map((v) => String(v ?? "").trim()).find((v) => COVER_RE.test(v)) ?? "",
       spotifyUrl: cell(row, spotifyCol),
       ranks,
+      declined,
       comments,
     });
   });
@@ -130,18 +141,19 @@ export function scoreOf(comment: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** 順位か辞退のどちらかが入っていれば記入済み */
 export function submitStateOf(tab: AotyTab, member: string): SubmitState {
-  const filled = tab.albums.filter((a) => a.ranks[member] !== null).length;
+  const filled = tab.albums.filter((a) => a.ranks[member] !== null || a.declined[member]).length;
   if (filled === 0) return "none";
   return filled === tab.albums.length ? "submitted" : "partial";
 }
 
 /**
- * 画面に最初に出す並び。
- * 記入済みの順位があればその順（順位の無い作品は後ろへ）。
- * 無ければ自分の点数が高い順（同点・点数なしはシートの並び）。
+ * 画面に最初に出す並び。順位を付ける作品（order）と辞退した作品（declined）に分ける。
+ * 記入済みの順位があればその順（順位も辞退も無い作品は順位の後ろへ）。
+ * 無ければ自分の点数が高い順（同点・点数なしはシートの並び）。辞退はシートの並び。
  */
-export function initialOrder(tab: AotyTab, member: string): string[] {
+export function initialOrder(tab: AotyTab, member: string): { order: string[]; declined: string[] } {
   const indexed = tab.albums.map((a, i) => ({ a, i }));
   const hasRanks = tab.albums.some((a) => a.ranks[member] !== null);
   const key = (x: { a: AotyAlbum; i: number }): number[] => {
@@ -151,48 +163,61 @@ export function initialOrder(tab: AotyTab, member: string): string[] {
     }
     return [-(scoreOf(x.a.comments[member]) ?? -1), x.i];
   };
-  return indexed
+  const order = indexed
+    .filter((x) => !x.a.declined[member])
     .sort((p, q) => {
       const kp = key(p), kq = key(q);
       for (let k = 0; k < kp.length; k++) if (kp[k] !== kq[k]) return kp[k] - kq[k];
       return 0;
     })
     .map((x) => x.a.uid);
+  const declined = tab.albums.filter((a) => a.declined[member]).map((a) => a.uid);
+  return { order, declined };
 }
 
-/** 提出された並びが、今のタブの全作品をちょうど1回ずつ含むか */
-export function validateOrder(tab: AotyTab, order: unknown): { ok: true; order: string[] } | { ok: false; error: string } {
-  if (!Array.isArray(order) || !order.every((u) => typeof u === "string")) {
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((u) => typeof u === "string");
+}
+
+/** 提出された並び（順位を付ける作品＋辞退）が、今のタブの全作品をちょうど1回ずつ含むか */
+export function validateOrder(
+  tab: AotyTab,
+  order: unknown,
+  declined: unknown = []
+): { ok: true; order: string[]; declined: string[] } | { ok: false; error: string } {
+  if (!isStringArray(order) || !isStringArray(declined)) {
     return { ok: false, error: "順位の形式が正しくありません" };
   }
+  const all = [...order, ...declined];
   const uids = new Set(tab.albums.map((a) => a.uid));
-  const given = new Set(order);
-  if (given.size !== order.length) return { ok: false, error: "同じ作品が2回入っています" };
+  const given = new Set(all);
+  if (given.size !== all.length) return { ok: false, error: "同じ作品が2回入っています" };
   const sameSet = given.size === uids.size && [...given].every((u) => uids.has(u));
   if (!sameSet) {
     return { ok: false, error: "候補の作品がシートで変わりました。読み込み直してから並べ直してください" };
   }
-  return { ok: true, order: order as string[] };
+  return { ok: true, order, declined };
 }
 
-/** 評価点のセルの数式。6人の順位の合計（誰も記入していなければ空） */
+/** 評価点のセルの数式。順位を付けた人の平均（辞退の文字はAVERAGEが無視する。誰も順位を付けていなければ空） */
 export function totalFormula(tab: AotyTab, rowNum: number): string {
   const cols = MEMBER_SHORT_NAMES.map((m) => tab.rankCol[m]).sort((a, b) => a - b);
   const contiguous = cols.every((c, i) => i === 0 || c === cols[i - 1] + 1);
   const ref = contiguous
     ? `${indexToColumnLetter(cols[0])}${rowNum}:${indexToColumnLetter(cols[cols.length - 1])}${rowNum}`
     : cols.map((c) => `${indexToColumnLetter(c)}${rowNum}`).join(",");
-  return `=IF(COUNT(${ref})=0,"",SUM(${ref}))`;
+  return `=IF(COUNT(${ref})=0,"",AVERAGE(${ref}))`;
 }
 
 /**
- * 書き込む内容。自分の列に1〜Nの順位を、評価点の列に合計の数式を入れる。
+ * 書き込む内容。自分の列に1〜Nの順位（辞退した作品は「辞退」）を、評価点の列に平均の数式を入れる。
  * 行はUIDで引き当て済み（tab.albums の rowNum）なので、並べ替えられていてもずれない。
  */
 export function buildRankWrites(
   tab: AotyTab,
   member: string,
   order: string[],
+  declined: string[],
   sheetTitle: string
 ): { range: string; values: (string | number)[][] }[] {
   const col = tab.rankCol[member];
@@ -200,10 +225,14 @@ export function buildRankWrites(
   const quoted = `'${sheetTitle.replace(/'/g, "''")}'`;
   const rowOf = new Map(tab.albums.map((a) => [a.uid, a.rowNum]));
   const writes: { range: string; values: (string | number)[][] }[] = [];
-  order.forEach((uid, i) => {
+  const cells: [string, string | number][] = [
+    ...order.map((uid, i): [string, string | number] => [uid, i + 1]),
+    ...declined.map((uid): [string, string | number] => [uid, DECLINE]),
+  ];
+  cells.forEach(([uid, value]) => {
     const rowNum = rowOf.get(uid);
     if (rowNum === undefined) throw new Error(`作品が見つかりません: ${uid}`);
-    writes.push({ range: `${quoted}!${indexToColumnLetter(col)}${rowNum}`, values: [[i + 1]] });
+    writes.push({ range: `${quoted}!${indexToColumnLetter(col)}${rowNum}`, values: [[value]] });
     if (tab.totalCol !== null) {
       writes.push({ range: `${quoted}!${indexToColumnLetter(tab.totalCol)}${rowNum}`, values: [[totalFormula(tab, rowNum)]] });
     }
