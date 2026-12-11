@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), io: vi.fn(), scores: vi.fn(), recs: vi.fn(), bookmarks: vi.fn(), addBookmark: vi.fn() }));
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/google-auth", () => ({ getGoogleAuth: () => ({}) }));
 vi.mock("googleapis", () => ({ google: { sheets: () => ({ spreadsheets: { values: { get: mocks.io, update: mocks.io, batchUpdate: mocks.io, batchClear: mocks.io } } }) } }));
