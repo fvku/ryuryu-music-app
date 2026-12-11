@@ -44,3 +44,6 @@ next-env.d.ts
 # （変換: node tools/generator-lab/make-wave.mjs <原版.png>）。
 # 原版と実物投稿は各自の手元に置く。docs/generator-weekly-design.md §6.5 を参照。
 /tools/generator-lab/reference/**/*.png
+
+# scripts/spotify-authorize-account.ts --out の書き出し先
+.spotify-account-token

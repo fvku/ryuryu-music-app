@@ -31,13 +31,14 @@ type RawTrack = {
   artists?: { name?: unknown }[];
   album?: { images?: RawImage[] };
 };
-type RawItem = { added_at?: unknown; track?: RawTrack | null };
+/** 2027-01の規約変更で /playlists/{id}/items に移り、曲は `track` から `item` へ名前が変わる。どちらでも読む */
+type RawItem = { added_at?: unknown; track?: RawTrack | null; item?: RawTrack | null };
 
 /** ローカルファイルやポッドキャストなど、ジャケットを持つ楽曲でない行は捨てる。 */
 export function parsePlaylistItems(items: unknown[]): SavedTrack[] {
   const tracks: SavedTrack[] = [];
   for (const item of items as RawItem[]) {
-    const track = item?.track;
+    const track = item?.item ?? item?.track;
     if (!track || track.is_local === true || (track.type !== undefined && track.type !== "track")) continue;
     if (typeof track.id !== "string" || typeof track.name !== "string" || typeof item.added_at !== "string") continue;
     const images = (track.album?.images ?? []).map(image => image?.url).filter((url): url is string => typeof url === "string");

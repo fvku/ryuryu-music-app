@@ -81,6 +81,7 @@
 | `assign-uids.ts` | Release Master のUID列採番（dry-run / --apply、冪等） |
 | `backfill-album-uids.ts` | scores/bookmarks/recommendations にRMのUIDを紐付け（dry-run / --apply、冪等） |
 | `repair-album-uids.ts` | albumUid が作品名と食い違う行を、RMの作品名＋アーティスト名（決まらなければ作品名だけ）で付け直す（dry-run / --apply、冪等）。2026-11-10に本番で34件見つかった |
+| `spotify-authorize-account.ts` | 漂流音楽のSpotifyアカウントの refresh_token を取り出す（一度だけ。Saved Tracks用） |
 | `sync-playlist-tags.ts` | 登録プレイリストの収録曲からRMの`memo`（旧playlist）列を更新（dry-run / --apply / --init-column） |
 
 ### fill-time-tracks.ts のオプション
@@ -150,16 +151,6 @@ Release Master の `memo`（旧playlist）列に「そのアルバムがどの�
 - 対象は既定で**当月のみ**（Date列の "YYYY/MM" 前方一致）。管理画面の「対象月」で変更、CLIは `--month=2026/08` / `--all`。プレイリスト側の取得量は月を絞っても変わらない
 - 取得対象は管理画面（週次リリース処理タブ）から追加・削除する。`genre`（旧genre/memo）列には触れない
 
-## AOTY 決選投票（/aoty）
-
-2026年末のAOTY最終選考用（2026-12-01〜）。Release Master と同じファイルの「AOTY洋楽_決選投票」（gid 277011444）「AOTY邦楽_決選投票」（gid 734357346）が対象。コアは `lib/aoty-vote.ts`（読み方・書き込み内容）と `lib/aoty-vote-store.ts`（通信）、API は `/api/aoty-vote`（`guardMember`）。入口はマイページ上部の2枚のカードの下にまたがるカード（`components/mypage/ProfileHeader.tsx`。期間限定なので、投票が終わったら消す）。
-
-- 6人それぞれが候補の作品に1位からの順位を付け、見出しが自分の名前の列（G〜L）に書く。聞いていない作品は「辞退」を選べ、セルに `辞退` と入る（2026-12-02〜。画面では一番下の辞退の欄へ移る）。メンバー名の見出しは2回出てくるので、1回目＝順位、2回目（V〜AA）＝短評として読む
-- 評価点（M列）は提出のたびに `=IF(COUNT(G:L)=0,"",AVERAGE(G:L))` を入れ直す。順位を付けた人の平均で、小さいほど上位（辞退の文字はAVERAGEが無視する）。合計にしないのは、辞退が多い作品ほど合計が小さくなり上位に来てしまうため。洋楽は上位15枚、邦楽は上位9枚が最終
-- 行はUID（AE列）で引き当てる。書く直前に読み直し、候補の顔ぶれが画面と変わっていたら409で止める
-- 他のメンバーの順位と短評は返さない（提出済み・途中・未提出だけ）。締め切りの仕組みは無い
-- 提出前の並びは localStorage `ryuryu_draft:aoty:<kind>:<member>` に `{ order, declined }` で退避
-
 ## 今週のリリース作業（/weekly）
 
 金曜19時のWeekly投稿の準備を、メンバーの誰でもできるように1ページにまとめたもの（2026-09-28〜）。入口はマイページ上部の「投稿作業」カード（タップで Weekly作業・投稿画像ジェネレーター・管理者ページへのメニューが開く。`components/mypage/ProfileHeader.tsx`）。フッターのリンクは2026-09-28に廃止。週は土曜〜金曜（`lib/weekly/week.ts`。ジェネレーターと同じ定義）。API は `/api/admin/weekly`（`guardAdmin` で認可、`action` で分岐）。
@@ -195,7 +186,11 @@ Release Master の `memo`（旧playlist）列に「そのアルバムがどの�
 毎週月曜のストーリー投稿（1080×1920）を、プレイリスト「Hyoryu's Saved Tracks」（`6stewW41e2gvYLcg5sRYSK`）から作る画面（2026-11-08〜）。デザインはFigmaの Saved_1〜3（Weekly_Currents ページ）。
 
 - データの保存はしない。選曲・文字の修正・背景の選択はその場限りで、Supabaseの共有文書とは無関係
-- 曲は公式API（`/v1/playlists/<id>/tracks`、Client Credentials）で読む。自分たちの公開プレイリストなのでエディトリアルと違って通る。追加日時は `added_at`
+- 曲は公式APIで読む。追加日時は `added_at`。読み方は上から順に試す（`lib/generator/saved-tracks-source.ts`）
+  1. 漂流音楽のアカウント（プレイリストの持ち主・無料プラン）として `/v1/playlists/<id>/items`。2027-01-07からの新規約では `/tracks` が無くなり、`/items` は自分のプレイリストしか曲を返さないため（曲は `track` → `item` に改名。`fields` で絞らない）
+  2. 同じアカウントで `/tracks`
+  3. アプリとして（Client Credentials）`/tracks`。トークン未設定なら最初からこれだけ
+- 漂流音楽アカウントのトークンは環境変数 `SPOTIFY_ACCOUNT_REFRESH_TOKEN`（`lib/spotify-account.ts`）。取り出しは `scripts/spotify-authorize-account.ts`。Development Mode なので、このアカウントを開発者画面の User Management（最大5人。再生用にメンバーが使う枠と共通）に入れておく。Premium が要るのはアプリの持ち主（Kohei）だけ
 - 版面の数値と文字の収め方は `lib/generator/saved-tracks.ts`、描画は `app/generator/saved-tracks/story-canvas.ts`
 - 文字の中心は帯の中央（540）ではなく537。Figmaの文字枠の実測値
 - 帯のFigma Glassエフェクトは Canvas で再現できないので、光る縁の細線で近似している
@@ -236,7 +231,7 @@ Monthly／Japanの表紙（画像01）は作品のジャケットだけで作る
 
 定期確認はClaudeの `ryuryu-cron-watch` が毎日13:30 JSTに行う（Codexの定期タスクは停止済み。頼まれたときだけ調査する）。
 
-環境変数（Vercel Production）: Google（`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`GOOGLE_SERVICE_ACCOUNT_KEY`）、Sheets（`GOOGLE_SPREADSHEET_ID`・`RELEASE_MASTER_SPREADSHEET_ID`）、認証（`NEXTAUTH_URL`・`NEXTAUTH_SECRET`・`ALLOWED_MEMBER_EMAILS`。ローカルは `AUTH_URL`/`NEXTAUTH_URL` を `http://127.0.0.1:3000` に揃える）、Spotify（`SPOTIFY_CLIENT_ID`・`SPOTIFY_CLIENT_SECRET`）、外部ツール用（`RELEASE_MASTER_API_TOKEN`）、Cron（`CRON_SECRET`）、ジェネレーター（`GENERATOR_ENABLED`・`SUPABASE_URL`・`SUPABASE_SERVICE_ROLE_KEY`、音声は `B2_KEY_ID`・`B2_APPLICATION_KEY`・`B2_BUCKET`・`B2_ENDPOINT`）。`VAPID_*` は未マージの Web Push 用。
+環境変数（Vercel Production）: Google（`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`GOOGLE_SERVICE_ACCOUNT_KEY`）、Sheets（`GOOGLE_SPREADSHEET_ID`・`RELEASE_MASTER_SPREADSHEET_ID`）、認証（`NEXTAUTH_URL`・`NEXTAUTH_SECRET`・`ALLOWED_MEMBER_EMAILS`。ローカルは `AUTH_URL`/`NEXTAUTH_URL` を `http://127.0.0.1:3000` に揃える）、Spotify（`SPOTIFY_CLIENT_ID`・`SPOTIFY_CLIENT_SECRET`・`SPOTIFY_ACCOUNT_REFRESH_TOKEN`）、外部ツール用（`RELEASE_MASTER_API_TOKEN`）、Cron（`CRON_SECRET`）、ジェネレーター（`GENERATOR_ENABLED`・`SUPABASE_URL`・`SUPABASE_SERVICE_ROLE_KEY`、音声は `B2_KEY_ID`・`B2_APPLICATION_KEY`・`B2_BUCKET`・`B2_ENDPOINT`）。`VAPID_*` は未マージの Web Push 用。
 
 ## 注意事項
 
