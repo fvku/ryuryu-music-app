@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { DEFAULT_SPOTIFY_BATCH_LIMIT, SPOTIFY_BATCH_LIMIT_OPTIONS } from "@/lib/admin-spotify-batch";
 import { MismatchQueueModal, type RefetchMismatch } from "@/components/admin/MismatchQueueModal";
+import ReviewSyncQueue from "@/components/admin/ReviewSyncQueue";
+import CronStatusPanel from "@/components/admin/CronStatusPanel";
 
 type TabKey = "weekly" | "monthly" | "maintenance";
 
@@ -532,6 +534,8 @@ export default function AdminPage() {
         </div>
       )}
 
+      <div className="mb-5"><CronStatusPanel summary /></div>
+
       {/* タブ */}
       <div className="flex gap-1 border-b mb-1 overflow-x-auto" style={{ borderColor: "var(--border-subtle)" }}>
         {TABS.map((t) => (
@@ -818,6 +822,8 @@ export default function AdminPage() {
 
         {tab === "maintenance" && (
           <>
+            <ReviewSyncQueue accent={SECTION.maintenance.accent} border={SECTION.maintenance.border} />
+
             {/* repair-covers */}
             <div className="rounded-2xl p-5 border" style={{ backgroundColor: "var(--bg-card)", borderColor: SECTION.maintenance.border }}>
               <h3 className="font-semibold mb-1" style={{ color: "var(--text-primary)" }}>カバー画像補完</h3>

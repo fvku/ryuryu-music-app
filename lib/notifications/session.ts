@@ -1,13 +1,12 @@
 import "server-only";
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
-import { isAllowedMember } from "@/lib/member-access";
+import { guardMember } from "@/lib/member-auth";
 
-/** ログイン中の許可メンバーのメールを返す。違えばそのまま返せるエラー応答 */
-export async function requireMemberEmail(): Promise<string | NextResponse> {
-  const session = await auth();
-  const email = session?.user?.email?.trim().toLowerCase();
-  if (!email) return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
-  if (!isAllowedMember(email)) return NextResponse.json({ error: "このアカウントでは使えません" }, { status: 403 });
-  return email;
+/**
+ * ログイン中の許可メンバーのメールを返す。違えばそのまま返せるエラー応答。
+ * 判定は通常APIと同じ guardMember（書き込みは同一オリジンに限る）。書き込みのルートは request を渡すこと
+ */
+export async function requireMemberEmail(request?: Request): Promise<string | NextResponse> {
+  const gate = await guardMember(request);
+  return gate.ok ? gate.email : gate.response;
 }

@@ -19,7 +19,7 @@ export async function GET() {
 
 // PUT — body.prefs に含まれる種類だけ保存する
 export async function PUT(request: NextRequest) {
-  const email = await requireMemberEmail();
+  const email = await requireMemberEmail(request);
   if (email instanceof NextResponse) return email;
 
   const body = await request.json().catch(() => ({})) as { prefs?: Record<string, Partial<KindPref>> };

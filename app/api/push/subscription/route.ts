@@ -25,7 +25,7 @@ interface SubscriptionBody {
 
 // POST — この端末を登録する（ブラウザの PushSubscription.toJSON() をそのまま受け取る）
 export async function POST(request: NextRequest) {
-  const email = await requireMemberEmail();
+  const email = await requireMemberEmail(request);
   if (email instanceof NextResponse) return email;
 
   const body = await request.json().catch(() => ({})) as { subscription?: SubscriptionBody };
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
 
 // DELETE — この端末の登録を消す（自分の登録だけ）
 export async function DELETE(request: NextRequest) {
-  const email = await requireMemberEmail();
+  const email = await requireMemberEmail(request);
   if (email instanceof NextResponse) return email;
 
   const body = await request.json().catch(() => ({})) as { endpoint?: unknown };

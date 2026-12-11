@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { canBypassGeneratorPage } from "@/lib/generator/access";
+import { memberAccess } from "@/lib/member-access";
 
 /**
  * アプリ全体をログイン必須にする。
@@ -13,15 +14,16 @@ import { canBypassGeneratorPage } from "@/lib/generator/access";
  * 他の書き込み系ルートは既存どおり lib/auth.ts の auth() セッション）。
  */
 export default auth((req) => {
-  if (req.auth || canBypassGeneratorPage(req.nextUrl.pathname)) return NextResponse.next();
+  if (memberAccess(req.auth).ok || canBypassGeneratorPage(req.nextUrl.pathname)) return NextResponse.next();
 
   const url = new URL("/login", req.nextUrl.origin);
   url.searchParams.set("callbackUrl", req.nextUrl.pathname + req.nextUrl.search);
   return NextResponse.redirect(url);
 });
 
-// public/ の画像（ロゴ・アイコン）はログイン前のログイン画面やホーム画面追加でも使うので対象外にする。
+// public/ の画像（ロゴ・アイコン）はログイン前のログイン画面やホーム画面追加でも使うので対象外にする
+// mp4 は Saved Tracks の背景動画。分割取得のたびに認証を走らせないよう対象外にする
 // 通知の Service Worker（sw.js）と manifest もブラウザが裏で取りに来るので、リダイレクトさせない
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon\\.ico|login|sw\\.js|manifest\\.webmanifest|.*\\.(?:png|ico|svg|jpe?g|webp)$).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon\\.ico|login|sw\\.js|manifest\\.webmanifest|.*\\.(?:png|ico|svg|jpe?g|webp|mp4)$).*)"],
 };

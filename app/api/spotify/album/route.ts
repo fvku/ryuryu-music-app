@@ -1,4 +1,6 @@
+import { guardMember } from "@/lib/member-auth";
 import { NextRequest, NextResponse } from "next/server";
+import { bearerPageFetcher, collectAllTrackItems } from "@/lib/spotify-album-tracks";
 export const dynamic = "force-dynamic";
 
 function hasJapaneseChars(text: string): boolean {
@@ -33,6 +35,8 @@ async function fetchFreshToken(): Promise<string> {
 }
 
 export async function GET(request: NextRequest) {
+  const gate = await guardMember();
+  if (!gate.ok) return gate.response;
   const { searchParams } = new URL(request.url);
   const albumId = searchParams.get("id");
   if (!albumId) {
@@ -47,8 +51,7 @@ export async function GET(request: NextRequest) {
     });
 
     if (!response.ok) {
-      const body = await response.text();
-      return NextResponse.json({ error: "Album not found", status: response.status, body }, { status: 404 });
+      return NextResponse.json({ error: "アルバム情報を取得できませんでした" }, { status: response.status === 404 ? 404 : 502 });
     }
 
     const data = await response.json();
@@ -70,17 +73,10 @@ export async function GET(request: NextRequest) {
     const artistName = (data.artists ?? []).map((a: { name: string }) => a.name).join(", ");
     const waboku = detectWaboku(artistName, data.name ?? "", artistGenres);
 
-    const totalDurationMs: number = (data.tracks?.items ?? []).reduce(
-      (sum: number, track: { duration_ms: number }) => sum + (track.duration_ms ?? 0),
-      0
-    );
-
-    const tracks: { name: string; durationMs: number }[] = (data.tracks?.items ?? []).map(
-      (t: { name: string; duration_ms: number }) => ({
-        name: t.name,
-        durationMs: t.duration_ms,
-      })
-    );
+    // 50曲を超える作品は tracks.next を辿らないと曲数・総尺が足りない
+    const trackItems = await collectAllTrackItems(data.tracks ?? {}, bearerPageFetcher(accessToken));
+    const totalDurationMs: number = trackItems.reduce((sum, track) => sum + (track.duration_ms ?? 0), 0);
+    const tracks: { name: string; durationMs: number }[] = trackItems.map((t) => ({ name: t.name, durationMs: t.duration_ms }));
 
     return NextResponse.json({
       id: data.id,
@@ -97,6 +93,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error("Spotify album fetch failed:", error);
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return NextResponse.json({ error: "アルバム情報の取得に失敗しました" }, { status: 500 });
   }
 }

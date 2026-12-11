@@ -1,10 +1,10 @@
 "use client";
 
 import { useSession, signOut } from "next-auth/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { getSpotifyToken, saveSpotifyToken, clearSpotifyToken, openSpotifyAuthPopup } from "@/lib/spotify-token";
+import { getSpotifyToken, saveSpotifyToken, disconnectSpotify, openSpotifyAuthPopup, spotifyAuthErrorMessage } from "@/lib/spotify-token";
 import NotificationSettings from "@/components/settings/NotificationSettings";
 
 export default function SettingsPage() {
@@ -15,11 +15,13 @@ export default function SettingsPage() {
   const [connectingSpotify, setConnectingSpotify] = useState(false);
   const [spotifyError, setSpotifyError] = useState("");
 
-  if (status === "loading") return null;
-  if (!session) {
-    router.replace("/login");
-    return null;
-  }
+  useEffect(() => {
+    if (status !== "loading" && !session) {
+      router.replace("/login");
+    }
+  }, [status, session, router]);
+
+  if (status === "loading" || !session) return null;
 
   function handleConnectSpotify() {
     setConnectingSpotify(true);
@@ -31,15 +33,17 @@ export default function SettingsPage() {
         setConnectingSpotify(false);
       },
       (err) => {
-        setSpotifyError(err === "cancelled" ? "キャンセルされました" : "接続に失敗しました");
+        setSpotifyError(spotifyAuthErrorMessage(err));
         setConnectingSpotify(false);
       }
     );
   }
 
-  function handleDisconnectSpotify() {
-    clearSpotifyToken();
+  async function handleDisconnectSpotify() {
+    setSpotifyError("");
     setSpotifyToken(null);
+    const ok = await disconnectSpotify();
+    if (!ok) setSpotifyError("この端末の接続は解除しましたが、サーバー側の解除に失敗しました。通信状態を確認して、もう一度「接続」→「解除」をお試しください");
   }
 
   return (
@@ -135,7 +139,7 @@ export default function SettingsPage() {
                   M/J作業で曲を聴きながら再生開始位置を設定できます。Spotify Premium が必要です。
                 </p>
                 {spotifyError && (
-                  <p className="text-xs mb-3" style={{ color: "#ef4444" }}>{spotifyError}</p>
+                  <p role="alert" className="text-xs mb-3" style={{ color: "#ef4444" }}>{spotifyError}</p>
                 )}
                 <button
                   onClick={handleConnectSpotify}

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireMemberEmail } from "@/lib/notifications/session";
 import { notifyMember } from "@/lib/notifications/send";
 import { getDisplayName } from "@/lib/members";
@@ -6,8 +6,8 @@ import { getDisplayName } from "@/lib/members";
 export const dynamic = "force-dynamic";
 
 // POST — 自分にテスト通知を送る（登録した全端末とベル一覧）
-export async function POST() {
-  const email = await requireMemberEmail();
+export async function POST(request: NextRequest) {
+  const email = await requireMemberEmail(request);
   if (email instanceof NextResponse) return email;
   try {
     const result = await notifyMember(email, {

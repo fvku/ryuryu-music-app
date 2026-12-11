@@ -16,13 +16,16 @@
 ## データソース
 
 - **Google Sheets（アプリ用）**: `GOOGLE_SPREADSHEET_ID`
-  - `scores` シート: A=reviewId, B=memberName(email), C=score, D=comment, E=submittedAt, F=albumTitle, G=artistName, H=albumUid
+  - `scores` シート: A=reviewId, B=memberName(email), C=score, D=comment, E=submittedAt, F=albumTitle, G=artistName, H=albumUid, I=requestId（投稿の再送で二重登録しないための操作ID。2026-11-10〜）
+  - `sync_review` シート: レビュー同期の確認待ち（`lib/ops/review-sync.ts` が毎回作り直す。手で触らない）。管理画面の保守タブで解消する
+  - `sync_pending` シート: 旧同期の待機リスト。2026-11-10の作り直しで使わなくなった（データは残している）
   - `recommendations` シート: A=id, B=recommenderId, C=albumNo, D=albumTitle, E=artistName, F=coverUrl, G=message, H=createdAt, I=mentionedEmails(カンマ区切り), J=albumUid
   - `bookmarks` シート: A=memberName(email), B=albumTitle, C=artistName, D=savedAt, E=albumUid
   - `playlists` シート: A=playlistId, B=label, C=enabled, D=addedAt（プレイリスト収録タグの取得対象。管理画面から追加・削除）
   - `push_subscriptions` / `notifications` / `notification_prefs` シート: 通知（下の「通知（Web Push・ベル）」を参照。初回アクセスで自動作成）
   - `playlist_archive` シート: A=playlistId, B=label, C=kind, D=key, E=name, F=months, G=firstSeenAt, H=lastSeenAt（プレイリスト収録の観測履歴。`lib/ops/playlist-archive.ts` が自動更新するので手で触らない）
-  - アルバム紐付けは **albumUid（Release MasterのUID）優先、title+artistフォールバック**（2026-07-18〜）。albumUidが空の行は移行前の孤児データか手動追加行 → `scripts/backfill-album-uids.ts` の再実行で埋められる（冪等）
+  - **Release Master を一部の列だけ選んで並べ替えない。** 右端のUID列が行とずれ、アプリのレビューが別の作品に付く（2026-11-10に本番で発生。`scripts/repair-album-uids.ts` で修復）。並べ替えるときは全列を選ぶ
+- アルバム紐付けは **albumUid（Release MasterのUID）優先、title+artistフォールバック**（2026-07-18〜）。albumUidが空の行は移行前の孤児データか手動追加行 → `scripts/backfill-album-uids.ts` の再実行で埋められる（冪等）
 - **Release Master**: `RELEASE_MASTER_SPREADSHEET_ID`
   - A=No., B=Date, C=Title, D=Artist, E=Body, F=洋邦, G=Time, H=#, I=リスナー, K=memo（旧playlist）, L=genre（旧genre/memo）, M=国, P=WEEK, R=M/J採用, S=ASSIGN, T=M Number, U=Track, V=Start Time, W=M/J採用（220-300）, Y=Kwisoo, Z=Meri, AA=Kohei, AB=Eddie, AC=Hanawa, AD=Kaede, AF=Spotify, AG=spotifyカバー（640×640）, AJ=UID
   - 列位置は 2026-09-11 に playlist を K 列へ移動した時点のもの。コードはヘッダー名で解決するため、移動しても壊れない
@@ -38,6 +41,15 @@
 - `lib/sheet-headers.ts` — 列名定数（`SHEET_COL`）と動的ヘッダー解決ユーティリティ
 - `lib/score-utils.ts` — スコア集計の共通ロジック（最新絞り込み・legacy優先マージ・レビュー済み判定）
 - `lib/api-cache.ts` — GET APIのin-memoryキャッシュ（書き込みルートで `invalidateCache` を呼ぶこと）
+- `lib/cron-status.ts` — 定期実行ログの成否・未記録・36時間経過の判定と、AI向け報告文の生成
+- `lib/cron-status-store.ts` — `admin_logs` のA〜D列を読み取り専用で取得し、定期実行の状況を集計
+- `app/admin/operations` — 定期実行3件の状況・履歴の表示と、AIへの報告文コピー画面
+- `scripts/check-cron-status.ts` — Claude・Codex共用の読み取り専用確認コマンド（`--json` 対応）
+- `lib/members.ts` — メンバー6人の唯一の定義（`EMAIL_TO_SHORT_NAME`・`MEMBER_SHORT_NAMES`＝Release Masterのスコア列順）。メンバー名を他のファイルで手書きしない
+- `lib/data-events.ts` — 画面内の「保存しました」通知。モーダルで保存したら `notifyDataChanged`、一覧側は `useDataChanged` で受けて取り直す（再読み込みせずに一覧を揃える）
+- `lib/drafts.ts` / `hooks/useUnsavedGuard.ts` — レビュー・M/J原稿の書きかけ退避（localStorage `ryuryu_draft:*`、14日）と、閉じる前の確認
+- `lib/mj-concurrency.ts` — M/J保存の差分送信と競合判定。`PATCH /api/release-master/[no]` は `base` を受け取り、他の人が先に保存した項目があれば409
+- `lib/fetch-json.ts` — 画面のデータ取得。失敗を空の一覧にせずエラーとして扱う
 - `lib/uid.ts` / UID列 — アルバムの安定ID（改名に耐える行識別子。`scripts/assign-uids.ts` で採番）
 - `lib/ops/` — メンテ処理のコアロジック（scripts/ と app/api/admin/ の両方から呼ばれる共通実装）
 - `lib/playlist-sources.ts` — プレイリスト収録タグの取得対象（`playlists` シートのCRUD）
@@ -50,7 +62,7 @@
 - `app/recommend/page.tsx` — タイムライン（レコメンド＋レビュー）
 - `app/mypage/page.tsx` — マイページ（saved/foryou/reviewed タブ）
 - `components/ReviewModal.tsx` — アルバムクリック時のモーダル（メインUI）
-- `components/UpdateBanner.tsx` — 新しいデプロイがあれば「再読み込み」を促すバナー。前面復帰時に `/api/version`（`VERCEL_GIT_COMMIT_SHA`）とビルド時に埋め込んだ版（`next.config.mjs` の `NEXT_PUBLIC_APP_VERSION`）を比べる。ホーム画面アプリはService Workerが無いので再追加しなくても更新は届く。古いままになるのはバックグラウンドから復帰した画面だけ
+- `components/UpdateBanner.tsx` — 新しいデプロイがあれば「再読み込み」を促すバナー。前面復帰時に `/api/version`（`VERCEL_GIT_COMMIT_SHA`）とビルド時に埋め込んだ版（`next.config.mjs` の `NEXT_PUBLIC_APP_VERSION`）を比べる。ホーム画面アプリでも再追加しなくても更新は届く（Service Worker の `public/sw.js` は通知専用で fetch をキャッシュしないため）。古いままになるのはバックグラウンドから復帰した画面だけ
 - `content/how-to-use.md` — ヘッダーの「使い方」モーダルの本文のマスター。`lib/how-to-use.ts` が見出し（`##`）・段落・箇条書き（`- **ラベル** — 説明`）を読み込み、`components/HowToUseModal.tsx` が表示する。画面の挙動を変えたら、対応する説明もここで更新する
 
 ## スクリプト一覧（scripts/）
@@ -67,6 +79,7 @@
 | `refetch-spotify.ts` | Spotify URL空行の再取得（名前不一致はMISMATCHアラート） |
 | `assign-uids.ts` | Release Master のUID列採番（dry-run / --apply、冪等） |
 | `backfill-album-uids.ts` | scores/bookmarks/recommendations にRMのUIDを紐付け（dry-run / --apply、冪等） |
+| `repair-album-uids.ts` | albumUid が作品名と食い違う行を、RMの作品名＋アーティスト名（決まらなければ作品名だけ）で付け直す（dry-run / --apply、冪等）。2026-11-10に本番で34件見つかった |
 | `sync-playlist-tags.ts` | 登録プレイリストの収録曲からRMの`memo`（旧playlist）列を更新（dry-run / --apply / --init-column） |
 
 ### fill-time-tracks.ts のオプション
@@ -79,6 +92,17 @@ npx tsx scripts/fill-time-tracks.ts --apply --force --from-row=915  # 指定行�
 ```
 
 書き込み形式: `13songs, 50min 4sec`。60分以上は `24songs, 1hr 24min`（秒は切り捨てて省略）。表記は `lib/time-format.ts` に集約（アルバム追加APIも同じ関数を使う）
+
+## レビュー同期（Release Master ⇄ アプリ）
+
+2026-11-10に作り直した（改善プラン第2段階）。判定は `lib/review-sync.ts`、本体は `lib/ops/review-sync.ts`。
+
+- 照合は albumUid × メンバー。Release Master の手入力の編集時刻は、同じファイルの `_review_edit_log`（`apps-script/ReviewJournal.gs` が手入力を、`lib/review-journal.ts` がアプリの書き込みを記録）だけを根拠にする
+- 履歴でアプリより新しいと確かめられたものだけ、その記録時刻でアプリへ反映。それ以外の差分（時刻不明・アプリの方が新しい・同時刻・シートで削除・要確認）は `sync_review` に出して、管理画面で「シートの内容を採用」「アプリの内容を残す」を選ぶまで両方そのまま
+- 検出した時刻を編集時刻の代わりに使わない。履歴の無いコメントだけのセルは、旧同期と同じく取り込まない
+- セルの読み方は平均点の計算（`parseLegacyScoreNum`）と同じ「先頭の語を parseFloat」。変えると既存データと大量に食い違って見える（2026-11-10の本番照合で、揃えた後の差分は13件）
+- 起動は Vercel Cron（毎日 19:00 UTC）とホームを開いたときのPOST。冪等なので同時に走っても壊れない
+- アプリの投稿・更新は Release Master へも書く。スコアなしに更新したらコメントだけを書く（元が空なら書かない）。Release Master だけ失敗したら画面に「再送」を出す
 
 ## 管理画面の認可
 
@@ -125,15 +149,27 @@ Release Master の `memo`（旧playlist）列に「そのアルバムがどの�
 - 対象は既定で**当月のみ**（Date列の "YYYY/MM" 前方一致）。管理画面の「対象月」で変更、CLIは `--month=2026/08` / `--all`。プレイリスト側の取得量は月を絞っても変わらない
 - 取得対象は管理画面（週次リリース処理タブ）から追加・削除する。`genre`（旧genre/memo）列には触れない
 
+## AOTY 決選投票（/aoty）
+
+2026年末のAOTY最終選考用（2026-12-01〜）。Release Master と同じファイルの「AOTY洋楽_決選投票」（gid 277011444）「AOTY邦楽_決選投票」（gid 734357346）が対象。コアは `lib/aoty-vote.ts`（読み方・書き込み内容）と `lib/aoty-vote-store.ts`（通信）、API は `/api/aoty-vote`（`guardMember`）。入口はマイページ上部の2枚のカードの下にまたがるカード（`components/mypage/ProfileHeader.tsx`。期間限定なので、投票が終わったら消す）。
+
+- 6人それぞれが候補の作品に1位からの順位を付け、見出しが自分の名前の列（G〜L）に書く。聞いていない作品は「辞退」を選べ、セルに `辞退` と入る（2026-12-02〜。画面では一番下の辞退の欄へ移る）。メンバー名の見出しは2回出てくるので、1回目＝順位、2回目（V〜AA）＝短評として読む
+- 評価点（M列）は提出のたびに `=IF(COUNT(G:L)=0,"",AVERAGE(G:L))` を入れ直す。順位を付けた人の平均で、小さいほど上位（辞退の文字はAVERAGEが無視する）。合計にしないのは、辞退が多い作品ほど合計が小さくなり上位に来てしまうため。洋楽は上位15枚、邦楽は上位9枚が最終
+- 行はUID（AE列）で引き当てる。書く直前に読み直し、候補の顔ぶれが画面と変わっていたら409で止める
+- 他のメンバーの順位と短評は返さない（提出済み・途中・未提出だけ）。締め切りの仕組みは無い
+- 提出前の並びは localStorage `ryuryu_draft:aoty:<kind>:<member>` に `{ order, declined }` で退避
+
 ## 今週のリリース作業（/weekly）
 
 金曜19時のWeekly投稿の準備を、メンバーの誰でもできるように1ページにまとめたもの（2026-09-28〜）。入口はマイページ上部の「投稿作業」カード（タップで Weekly作業・投稿画像ジェネレーター・管理者ページへのメニューが開く。`components/mypage/ProfileHeader.tsx`）。フッターのリンクは2026-09-28に廃止。週は土曜〜金曜（`lib/weekly/week.ts`。ジェネレーターと同じ定義）。API は `/api/admin/weekly`（`guardAdmin` で認可、`action` で分岐）。
 
 1. 邦楽：New Music Wednesday（既定 `37i9dQZF1DWYBDycFJuxRt`。`settings` シートの `weekly_japan_playlist` で変更可）を埋め込み経由で読み、アルバムと4曲以上のEPだけを候補にする。インスト・ライブ・別バージョンを除いて4曲未満ならシングル扱い。℗の年が配信日より2年以上前ならリイシュー候補。同じアーティストの行が前後7日にあれば登録済み扱い（ローマ字／日本語表記の揺れ対策）
-2. 洋楽：AOTY はサーバーからの取得を Cloudflare が403で弾くため、人がコピーしたページのテキストを貼る（`lib/weekly/aoty-parse.ts`）。日付行（`Oct 2 • LP`）の直前2行をアーティスト名・作品名として読む。整形済みのタブ区切りも可。オリジナルアルバムだけが対象で、EP・デラックス版・リイシュー・ライブ盤などは除外候補にする
-3. 情報の更新：今週の行だけを対象に Spotify URL → Time → 月間リスナー数 → 収録タグ を順に実行（既存の ops に `dateRange` オプションを追加して流用）
-4. 振り分け（WEEK列）はシートで行う。5. 画像はジェネレーター
+2. 洋邦混在：New Music Friday Japan（既定 `37i9dQZF1DXc57cuGAMEkA`。`settings` シートの `weekly_mixed_playlist` で変更可。2026-11-06〜）。読み込みは1と同じ処理（`playlistCandidates(url, window, "mixed")`）で、作品ごとに洋邦を判定する（`lib/weekly/waboku.ts`）。判定は Release Master の同じアーティストの過去の洋邦 → かな表記（共演名義を含む）→ メイン名義のSpotifyジャンル（j-pop / anime / japanese ... ）→ レーベル（Sony Music Labels / WM Japan ...）→ 名義の漢字 → それ以外は洋楽。洋楽はアルバムのみ（EPは「洋楽のEP」でチェックを外す）、邦楽はEPも候補。画面の「洋楽 ⇄」ボタンで切り替えると `[EP]` の付け外しと除外理由も作り直す
+3. 洋楽：AOTY はサーバーからの取得を Cloudflare が403で弾くため、人がコピーしたページのテキストを貼る（`lib/weekly/aoty-parse.ts`）。日付行（`Oct 2 • LP`）の直前2行をアーティスト名・作品名として読む。整形済みのタブ区切りも可。オリジナルアルバムだけが対象で、EP・デラックス版・リイシュー・ライブ盤などは除外候補にする
+4. 情報の更新：今週の行だけを対象に Spotify URL → Time → 月間リスナー数 → 収録タグ を順に実行（既存の ops に `dateRange` オプションを追加して流用）
+5. 振り分け（WEEK列）はシートで行う。6. 画像はジェネレーター
 
+- 重複の判定（候補を「登録済み」に回す）は Spotify アルバムID → 作品名＋アーティスト名の一致 → `findNearbyDuplicate`（`lib/weekly/duplicates.ts`）。最後のものは配信日が前後7日以内の行に限り、名義を `,` `&` `feat.` などで分けたどれかの一致か、作品名（記号除く・6文字以上）の包含で同じ作品とみなす。AOTY とNMFで表記が揃わない（「久石譲 & …」と「Joe Hisaishi, …」）ため。2026-11-06 に手順を NMW → NMF → AOTY の順へ並べ替え、AOTY にもこの照合をかけた
 - 行の追加は重複を書き込み直前にも再確認する。A列（No.）の数式は2407行目で途切れているため、空なら `=ROW()-1` を入れる（No.が空の行はアプリ・ジェネレーターに出ない）。`/api/sheets/add-album` も同様
 - 洋楽の Spotify URL 取得はアルバム形式の結果だけを採用する（配信前は同名の先行シングルが先頭に来るため）
 - 月間リスナー数はアーティストページのHTMLから読む。短いUA（`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36`）でないとサーバー描画されず数値が入っていない。書き込み先は「リスナー / Google Script 作動」列（旧GASと同じ）。アーティストはアルバムのクレジットから特定し、URLが無い行だけ名前の完全一致で探す。特定できなければセルに何も書かない
@@ -153,6 +189,18 @@ Release Master の `memo`（旧playlist）列に「そのアルバムがどの�
 - ベルは `components/NotificationBell.tsx`、一覧APIは `/api/notifications`（alert → message の順）。前面復帰とプッシュ受信（Service Worker からの postMessage）で読み直す
 - 今ある種類: `test`（設定画面のテスト送信）、`mj_unwritten`（M/J担当の未執筆。ベル一覧のみ。判定はマイページの M/J タブのバッジと同じ）
 
+## Saved Tracks Stories画像（/generator/saved-tracks）
+
+毎週月曜のストーリー投稿（1080×1920）を、プレイリスト「Hyoryu's Saved Tracks」（`6stewW41e2gvYLcg5sRYSK`）から作る画面（2026-11-08〜）。デザインはFigmaの Saved_1〜3（Weekly_Currents ページ）。
+
+- データの保存はしない。選曲・文字の修正・背景の選択はその場限りで、Supabaseの共有文書とは無関係
+- 曲は公式API（`/v1/playlists/<id>/tracks`、Client Credentials）で読む。自分たちの公開プレイリストなのでエディトリアルと違って通る。追加日時は `added_at`
+- 版面の数値と文字の収め方は `lib/generator/saved-tracks.ts`、描画は `app/generator/saved-tracks/story-canvas.ts`
+- 文字の中心は帯の中央（540）ではなく537。Figmaの文字枠の実測値
+- 帯のFigma Glassエフェクトは Canvas で再現できないので、光る縁の細線で近似している
+- 文字は4倍で描いて縮小する（等倍だとmacOSで太る）。曲名の字間 −5% はSafari対応のため1文字ずつ置く
+- 背景は動画の任意フレーム（`video-frames.ts`）。標準の動画は `public/saved-tracks/wave.mp4`（原版 wave.m4v を `-crf 26 -g 30 -vf fps=30` で約30MBへ変換。アプリと同一オリジンなのでCanvasへ描ける）。読み込めないときだけ Figma の静止画2種（`still-*.jpg`）を、Saved_1〜3と同じ位置で順に使う
+
 ## フィルター状態の永続化（localStorage）
 
 | ページ | キー |
@@ -171,7 +219,7 @@ Release Master の `memo`（旧playlist）列に「そのアルバムがどの�
 
 ## 画像ジェネレーターのUI引き継ぎ
 
-ジェネレーター一式は2026-09-07にブランチ `wip/generator-integration`（commit `7453325`）へ退避済み。`main` は `a9ae701` のまま統合していないので、`git status` が空でも作業が無い意味にはならない。現在地は `git log --oneline main..HEAD` で確認する。ローカル `main` は `origin/main` より6コミット遅れているため、統合時は差分解消が必要。
+ジェネレーター一式は `main` に統合済み（2026-11時点。PR #16〜#19 など）。2026-09-07の退避ブランチ `wip/generator-integration` の記述は経緯として残る文書があるが、現在の作業は `main` から始める。
 
 Monthly／Japan画像ジェネレーターの機能版は`app/generator/`に実装済み。ページ遷移・情報設計・UI／ビジュアルデザインを変更する前に、[Claude Code向け引き継ぎプロンプト](docs/claude-generator-ui-handoff.md)を**最初から最後まで読み**、そこからリンクされた操作仕様・共有保存契約・UI実装記録も確認すること。引き継ぎには、初回UI変更で失われかけた機能と2026-09-07の受入で復元した機能がまとまっている。
 
@@ -180,6 +228,14 @@ Monthly／Japan画像ジェネレーターの機能版は`app/generator/`に実�
 Monthly／Japanの表紙（画像01）は作品のジャケットだけで作る。**Monthly（洋楽）は採用→掲載の先頭9作品を3×3で隙間なく、左上から行ごとに投稿順**（2026-10-08〜。`Layout.GRID`）、**Japanは先頭6作品を斜めの6枠に並べたコラージュ**（2026-10-07〜。`Layout.COLLAGE`）。版面は`coverLayoutOf(series)`で企画から決める。切り抜き位置は作品ごとの`coverFocusX`／`coverFocusY`。表紙の無い旧文書は「Release Masterから取り込み直す」で表紙が追加される。作品名の`[EP]`は取り込みで外さない。採用・掲載の並びは EP末尾 → 日付 → アーティスト名（英字a-z → 日本語あいうえお順。漢字はRelease Masterの`読み`列、無ければ辞書で推定。`lib/generator/artist-reading.ts`）。
 
 特に、Timeの空欄補完、Release Masterから文字情報を読み直す再取得導線（差分選択→ローカル下書き→作品ごとの保存）、字間・行送りの直接数値入力と`Mixed`表示、作品・背景の自動ロック取得と対象別version保存、プレビューからのおすすめ曲番号／曲名の個別選択、保存再送の`requestId`維持、heartbeat競合防止、並び順を含むローカル復旧、stickyと非表示タブでの画像準備は完成済み機能として維持する。「作品を編集」「背景を編集」の開始ボタンは再追加しない。
+
+## 運用
+
+データの置き場所・定期実行・障害時の確認順は [運用ガイド](docs/operations.md)。Cronの成否は `admin_logs` に `email=cron` で残る（`logCronResult`）。
+
+定期確認はClaudeの `ryuryu-cron-watch` が毎日13:30 JSTに行う（Codexの定期タスクは停止済み。頼まれたときだけ調査する）。
+
+環境変数（Vercel Production）: Google（`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`GOOGLE_SERVICE_ACCOUNT_KEY`）、Sheets（`GOOGLE_SPREADSHEET_ID`・`RELEASE_MASTER_SPREADSHEET_ID`）、認証（`NEXTAUTH_URL`・`NEXTAUTH_SECRET`・`ALLOWED_MEMBER_EMAILS`。ローカルは `AUTH_URL`/`NEXTAUTH_URL` を `http://127.0.0.1:3000` に揃える）、Spotify（`SPOTIFY_CLIENT_ID`・`SPOTIFY_CLIENT_SECRET`）、外部ツール用（`RELEASE_MASTER_API_TOKEN`）、Cron（`CRON_SECRET`）、ジェネレーター（`GENERATOR_ENABLED`・`SUPABASE_URL`・`SUPABASE_SERVICE_ROLE_KEY`、音声は `B2_KEY_ID`・`B2_APPLICATION_KEY`・`B2_BUCKET`・`B2_ENDPOINT`）。`VAPID_*` は未マージの Web Push 用。
 
 ## 注意事項
 

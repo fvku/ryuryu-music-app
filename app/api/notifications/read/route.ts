@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 // POST — 既読にする。body.ids が無ければ自分の未読すべて
 export async function POST(request: NextRequest) {
-  const email = await requireMemberEmail();
+  const email = await requireMemberEmail(request);
   if (email instanceof NextResponse) return email;
 
   const body = await request.json().catch(() => ({})) as { ids?: unknown };

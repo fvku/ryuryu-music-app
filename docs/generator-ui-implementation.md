@@ -1748,3 +1748,147 @@ Koheiの依頼：「、は文字詰めされているが、「」や『』など
 ### 未確認事項
 
 - 実文書の編集画面での表示（本番デプロイ後に確認）。
+
+## 41. 2026-11-07：動画（MP4）の書き出し（Opus 5.5）
+
+音楽タブ（端末内保存）の曲・範囲・フェードを使い、画像をMP4にする。設計は[動画書き出しと音楽の共有](./generator-video-music-plan.md)。
+
+### 変更したファイルとUI
+
+- `app/generator/video-export.ts`：変換の本体。`VIDEO_ENCODER_READY` の案内を廃止し、WebCodecs＋`mediabunny@1.62.1`（固定版。動的importなので編集画面の初回読み込みには載らない）で作る。
+  - 画像：`renderTiled` の出力（1200／2400px）を半分ずつ縮めてから1080pxへ。30fpsで同じ絵を並べる（1枚だけ取り込み、時刻だけ変える）。H.264、8Mbps上限、キーフレーム5秒ごと。
+  - 音声：試聴用の再生とは別に読み直す（試聴用は端末の出力に合わせて48kHzなどへ変換されるため）。WAV／AIFFは `parsePcm`、それ以外は元の周波数を mediabunny で調べて `OfflineAudioContext` で読む。区間とフェードを掛けたステレオを AAC 256kbps に。44.1k／48k以外（96kHzのWAVなど）だけ48kHzへ変換。
+  - H.264の種類は書き出し前に**実際に2フレーム符号化して**選ぶ（High → だめなら Constrained Baseline）。iOSシミュレーターのSafari 26.3は High／Main を「対応」と答えるのに出力が返らず止まった。
+  - 対応しないブラウザ（WebCodecsが無い、H.264／AACを作れない）は理由を出して止める。
+- `GeneratorPreview.tsx`：「動画を書き出す」で描画→変換→保存。変換中は「動画の書き出しを中止」。書き出し後、共有に対応する端末では「動画をアプリで送る」（共有シート）。Safariは押した直後でないと共有シートを開けないので、変換の後にもう一度押してもらう形。画像か音楽の設定を変えると消える。
+- `BulkVideoExportButton.tsx`：「全ページを動画つきで書き出す（ZIP）」。`buildArchiveEntries` に追加した `entry`（ページごとに中身と名前を差し替える）で、表紙はPNG、採用・掲載はMP4にして `<archive>_動画.zip`。はみ出し検査・中止は既存のZIPと共通。ZIPはダウンロードのみ。
+- `lib/generator/video.ts`：`fadeGain`・`cutAudio`（区間の切り出し・フェード・ステレオ化）と定数（フェード秒数は MusicPanel から移動）。
+
+### 維持した機能契約
+
+- 共有DB・Release Master・保存・ロックには触れない（音楽設定は従来どおり端末内）。PNGの書き出し条件（はみ出し等だけで止め、未保存では止めない）は動画も同じ。
+
+### 確認
+
+- `npx tsc --noEmit --incremental false` / `npm run lint` / `npm test`（36ファイル・388件）/ `npm run build` 成功。
+- アプリ内ブラウザ（Chromium 152）で `/generator/uipreview-temp`：
+  - 1枚（MP3・開始10.5秒・20秒・フェード両方）：H.264 High 1080×1080 30fps＋AAC 44.1kHz。ffmpegで全フレーム読めた。1秒ごとに音程が変わるテスト信号で、区間の位置が一致。フェードは頭1秒・終わり2秒の直線。所要約10秒、1.4MB。
+  - 全ページZIP：MP3（20秒）と24bit AIF（Release MasterのStart Time 1:09から59秒）の2本。AIFは元音源と相関0.9999、AAC実測251kbps。所要約25秒。
+  - 画質：同じ画像のPNG（2400px）をlanczosで1080pxにしたものとの PSNR(Y) 34〜35dB。文字はくっきり、背景の細かい質感がわずかに丸まる。
+  - 中止、非対応時の案内（1枚・ZIP）、「動画をアプリで送る」（共有APIを差し替えて確認）。
+- Safari：確認用ページで WebCodecs＋mediabunny の同じ処理を実行。Mac Safari 26.3 は High で作成・ffmpegで再生可。iOSシミュレーター（iOS 26.3）は Baseline なら作成・再生可、High は止まる（上記の自動切替で対応）。どちらも MP3 を元の44.1kHzのまま読め、`navigator.canShare` で mp4 を共有できる判定。
+
+### 2026-11-07 追記：PCブラウザの仕上げ（利用者の指示で iPhone は後回し）
+
+- **AACの先頭の遅延を打ち消す**：端末ごとに短い雑音を AAC で符号化・復号して遅延を実測し（`measureDelay`。Chrome・Safari とも2112サンプル）、その分だけ早い時刻から音を置いて edit list で切り落とす。元音源との相互相関で、ずれ 0 サンプルを確認。
+- **Safari の AAC が256kbpsにならない**：可変ビットレート（既定）だと指定を無視して約93kbpsになった。固定ビットレートで指定するよう変更（Safari 256kbps、Chrome 250kbps）。
+- **Safari の映像の色**：キャンバスの色変換を Safari に任せると、テレビ用の範囲の値なのに「フルレンジ」と書かれ、黒が浮いて明るくなった（RGB の PSNR 26dB）。色変換を自前（`rgbaToI420`、BT.709）にし、H.264 の確認で符号化器が名乗る範囲（Safari はフルレンジ、Chrome はテレビ用）に合わせて渡す。両方 34〜35dB、AVFoundation（QuickTime と同じ再生系）のサムネイルも元画像と同じ明るさ。
+- **Safari はタブが裏に回ると変換が止まる**（表に戻すと続きから再開する）。進捗の文言に「このタブを表示したままに」と添えた。
+- 書き出せない理由の見出しを、音楽タブのある画像では「PNG・動画を書き出せない理由」に。
+- 確認用の固定データ（`uipreview-temp`）に表紙を足し、動画つきZIPに表紙PNG（2400px）が入ることを確認。
+
+確認したブラウザ：
+- アプリ内ブラウザ（Chromium 152）と利用者の Chrome 157（拡張機能経由・実際のファイル選択）：1枚と全ページZIPを画面から書き出し、ffmpeg で再生・長さ・区間・フェード・ずれ 0 を確認。
+- Mac Safari 26.3：確認用ページに一時的な自己テスト（書き出しの本体 `buildVideo` を通す）を入れて MP3・AIF を書き出し、同じ項目と色を確認。自己テストは削除済み。画面のボタンからの操作は、Safari を外から操作するのに設定変更が要るため行っていない（ボタンから先の処理は Chrome と共通）。
+- `npm test` 36ファイル・394件、tsc・lint・build 成功。
+
+### 2026-11-08 追記：音声を 320kbps に
+
+- 利用者の指示で AAC を 256kbps → 320kbps に変更（`VIDEO_AUDIO_BITRATE`。固定ビットレート）。Chromium で全ページZIPを書き出し、実音源の59秒で 315kbps、元音源とのずれ 0、ffmpeg で再生可を確認。Safari は 2026-11-07 の測定で固定 320kbps が 321kbps になることを確認済み（書き出し全体は未再確認）。
+- フレームレートは 30fps のまま（2fps などに下げても59秒で約1MBしか減らず、Instagram の目安 23〜60fps を外れる危険のほうが大きい）。59秒の動画は約5MB。
+
+### 未確認事項
+
+- 物理iPhone（後回し。iOSシミュレーターでは High が止まり Baseline で動く。自動で切り替える）。
+- 共有シートから Instagram への投稿（Mac の Chrome・Safari では「動画をアプリで送る」が出る。押した先は OS の画面なので未操作）。
+- Windows の Chrome・Edge（AAC の遅延や色の範囲は書き出し前の確認で自動判定するが、実機では未確認）。
+
+## 42. 2026-11-08：動画の音楽を画像と同じ仕様で共有（Opus 5.5）
+
+利用者の依頼：「動画の音楽設定と音声ファイルを『画像と同じ仕様』で保存・共有し、ほかのメンバーが別の端末から作業を引き継げるようにする」。保存先は Backblaze B2（計画書 §3-7 で決定済み）。設計は[計画書 §3-0](./generator-video-music-plan.md)、保存の契約は[共有保存 §8](./generator-shared-storage.md#8-動画の音楽2026-11-08)。
+
+### 利用者が決めた仕様
+
+- ロック・引き継ぎ・未保存・離れるときの確認・版の競合・履歴・過去版の復元・requestId の再送は画像と同じ。
+- 音楽タブの変更も「未保存の変更」に数え、同じ「保存」で作品・背景色・音楽をまとめて確定する。
+- 音声は選んだ時点でアップロード（ロック必須）。MP3 は変換せず、WAV／AIF は AAC 256kbps。1ファイル50MBまで。
+- この端末の既存設定は、共有側が空なら「未保存」として出し、保存すれば共有に移る。
+- 対象月の終わりから1年後に音声を自動で削除（既存の日次 Cron に足す）。
+
+### 変更したファイルとUI
+
+| ファイル | 変更 |
+| --- | --- |
+| `supabase/migrations/202611080001_generator_audio.sql` | 新規。`generator_audio` 表、`generator_check_assets`・`generator_save` の差し替え、音声の準備・確定・読み出し・期限切れの RPC（共有保存 §8） |
+| `lib/generator/model.ts`・`commands.ts` | `content.music`（`parseItemMusic`）、ページの `musicItemId`、ページの PATCH の `{bgColor, musicItemId?}` |
+| `lib/generator/b2.ts` | 新規。SigV4 のクエリ署名、B2 上の検査（サイズ・SHA-256・先頭バイト）、版を指定した削除 |
+| `lib/generator/audio.ts`・`app/api/generator/documents/[id]/audio/**` | 新規。prepare／complete／読み出し、期限切れの削除 |
+| `app/api/cron/supabase-keepalive/route.ts` | 休止防止のあとに音声の自動削除 |
+| `lib/generator/video.ts` | `content.music` の読み替え・更新（`musicPreference`・`updateMusic`・`musicIsEmpty`・`legacyMusic`・`chosenMusicItem`） |
+| `app/generator/audio-files.ts` | 新規。IndexedDB のキャッシュ（音声IDごと）、旧設定の読み出しと消去、変換の判断、B2 への直接 PUT（進み具合つき）、読み出しと SHA-256 の確認 |
+| `app/generator/video-export.ts` | `encodeAacForStorage`（保存用の AAC 256kbps。動画と同じく先頭の無音を edit list で切り落とす）・`mp4AudioCodec`。書き出しの音声は直前に読む（`VideoPlan.load`） |
+| `app/generator/music-store.ts` | 端末内の保存をやめ、下書きを当てた文書から読み、変更は編集画面へ渡す形に作り替え。共有の音声は要るときだけ読む |
+| `app/generator/MusicPanel.tsx` | 送信中の％・失敗と「いま送る」・共有の音声の読み込み・期限切れの表示。説明文を「アップロードして『保存』で共有」に |
+| `app/generator/[id]/GeneratorWorkspace.tsx` | 音楽の下書き（作品の `music`、ページの `pageMusic`、未送信の `localAudio`）、未保存の集計・帯・ヘッダー・離れるときの確認への算入、「保存」での送信と確定、破棄・再読込・一時保存からの復元、旧設定の読み込み。編集できない画像では音楽タブも理由だけを出す |
+| `app/generator/[id]/workspace-types.ts` | `imageSaveTargets` に曲の選択、`same()` をキーの順に左右されない比較に（jsonb はキーを並べ替えて返すため） |
+| `app/generator/GeneratorPreview.tsx`・`history/page.tsx` | 書き出し済み動画の判定キー、履歴の対象名「背景色・曲の選択」 |
+| `content/how-to-use.md` | 「投稿画像ジェネレーターの音楽（動画）」の節 |
+
+### 維持した機能契約
+
+- 画像の保存・ロック・履歴の粒度は変えていない。曲・範囲は作品（item）、曲の選択はページ（page）の対象別 PATCH に乗せただけ。保存の順序（作品 → ページ）と止め方（v2 §8-2）も同じ。
+- 未保存でも PNG・動画は書き出せる（2026-09-13）。書き出しは画面の内容（下書き）で行う。
+- 一時保存（復旧用コピー）のキー・形式は同じ。文書に `music`・`musicItemId` が入るだけ。
+
+### 実行した確認
+
+- `npx tsc --noEmit --incremental false`・`npm run lint`・`npm run build`：成功。`npx vitest run --exclude ".claude/**"`：38ファイル・419件成功（新規：DB 4件、B2 署名 4件、音声 API 6件、モデル 7件、保存対象・比較 2件、音楽の計算 2件）。
+- 実バケット（B2）：一時スクリプトで署名付き PUT → 照合（一致／不一致）→ 版を指定した削除 → HEAD 404 を確認。試験用オブジェクトは残していない。
+- 内蔵ブラウザ（`generator-preview-3458`、固定データの `uipreview-temp`。ロック・音声 API・保存は画面内で差し替え、**共有DB・B2 には書いていない**）：
+  - 端末に残っていた §41 の設定（MP3 と範囲）が「未保存」として読み込まれ、「保存」で MP3（6MB）がそのまま送られてから、作品の保存に `music`（新しい audioId・開始10.5秒・20秒・フェード両方）が載った。
+  - 24bit の WAV（30秒）を選ぶと AAC の m4a に変換して送り（％表示）、帯が「未保存の変更 1件」に。範囲を変えて「保存」すると作品の保存に audioId と範囲が載った。
+  - 掲載ページで「下」を選ぶと「未保存の変更 1件」、破棄で元に戻り、保存でページの `{bgColor, musicItemId}` が送られた。
+  - 保存用 AAC のビットレート：ノイズ入りの30秒の WAV で 986KB（容器込み 263kbps）。純音だけのテスト信号では約185kbpsと少なく出た（符号化器が単純な信号を少ない量で作るため）。
+
+- 実共有DB・実 B2（マイグレーション適用後。利用者の指定で2026-10 Monthly `f5ac06a4…`、Kohei、`generator-preview-3458`）：
+  - 画像 2「Life 1」で試験用の WAV（10秒）を選ぶ → AAC の m4a に変換して B2 へ直接 PUT → サーバーの照合で ready（329,492 bytes、期限 2027-11-01 0時 JST）→「保存」で作品 版2・背景色 版2、文書 版3。
+  - 手元の IndexedDB のキャッシュを消して開き直す → 署名付きURLから読み直してファイル名・長さ・波形が出る → そのまま MP4 に書き出せた（10秒、905KB。ダウンロードは画面内で止めた）。
+  - 同じ人の別タブがロックを持っている間は「ほかの画面でこの作品を編集中」で送信が止まり、ロックの失効後に「いま送る」で通った。タブを閉じる操作（ツール経由）では解放されず、3分の失効を待った。
+  - 「以前の保存に戻す」で作品・背景色を版1の内容へ戻した（文書 版5、作品 版3、ページ 版3、`music` なし、背景色 null、ロック0件）。戻したことは履歴に残る。試験用の音声 `claude-test-tone.m4a` は `generator_audio` と B2 に残り、期限（2027-11-01）で自動削除される。
+- この確認で、背景色が未設定の版へ戻すと既定の色が「未保存」として残ることを見つけて直した。復元の説明も「背景色・曲の選択」に直した。
+
+### 未確認事項
+
+- 別のメンバー（別アカウント）に止められる表示と、別の人が開いたときの引き継ぎ。利用者の判断で、本番で実際に使いながら確かめる。
+- Vercel Production での動作（B2 環境変数は登録済み。PR #17 のマージ後に確かめる。環境変数の値が正しいかも、このとき分かる）。
+- 物理 iPhone、Safari での変換・アップロード。
+
+### 表紙について
+
+- 表紙（Monthly／Japan）は先頭の作品のジャケットを並べるので、それらの作品の音楽の下書きも表紙の「未保存」に数える（Time の補完で作られた下書きと同じ既存の数え方）。表紙で「破棄」すると、それらの作品の音楽の下書きも捨てる。
+
+
+## 43. 2026-11-08：背景色を作品に追従させる（Opus 5.5）
+
+利用者の指摘：Release Master の取り込み規則で並びが変わると、前の投稿順の背景色が新しい作品に当たっていた。
+
+### 変えたこと
+
+- 色の保存先はページのまま（`page.bgColor`）。並びが変わったときに、色を作品のいたページから持ってくる。規則は [page-colors.ts](../lib/generator/page-colors.ts)：同じ区分の前のページだけを見て、先頭の作品から順に、色が設定されている最初のページの色を使う。掲載は2作品で1色なので上の作品が優先。表紙と Others はページの色のまま。
+- 取り込み直し（[reimport.ts](../lib/generator/reimport.ts)）：`resort` のとき位置でページを使い回していたのをやめ、作品からページを探す。ページIDも色と一緒に作品についていく。掲載の組み替えで1ページが2つへ分かれたら、残りは新しいIDで同じ色を持つ。
+- 手動の並び替え：[202611080002_generator_structure_colors.sql](../supabase/migrations/202611080002_generator_structure_colors.sql) で `generator_structure_save` を差し替え、作品が動いた分の `bgColor` を移す。ページのIDと並びは変えず、API の形も同じ。色が変わったページは `page_versions` を進める。履歴からの並び順の復元も同じ規則。
+- [GeneratorWorkspace.tsx](../app/generator/[id]/GeneratorWorkspace.tsx)：並び順の編集中のプレビューも同じ規則で色を移す。取り込み直しの完了メッセージを「背景色は作品についていきます」へ変更。
+
+### 未設定になる場合
+
+新しく入った作品、区分をまたいだ作品（Weekly のメイン↔Others の入れ替え、採用↔掲載の移動）は色が未設定になる。区分が変わると版面も変わるため。
+
+### 実行した確認
+
+- `npx tsc --noEmit --incremental false`・`npm run lint`・`npm run build`：成功。`npx vitest run --exclude ".claude/**"`：39ファイル・448件成功（この変更の新規は10件。残りの増分は同じ作業ツリーの別作業 saved-tracks のテスト）。
+- 内蔵ブラウザ（`generator-preview-3458`、`uipreview-temp` の固定データを一時的に採用2件へ変更して確認後に元へ戻した。ロック API は画面内で差し替え、共有DBには書いていない）：「並び順を変更」で Blue Rondo を1つ下げると、サムネイルの色が作品と一緒に入れ替わった。
+
+### 未確認事項
+
+- `202611080002_generator_structure_colors.sql` は2026-11-08に利用者がSQL Editorで適用済み。実文書での並び替えの保存はまだ試していない。
+- 実文書での取り込み直しの通し確認（本番への反映はこの変更のデプロイ後）。すでに色がずれた文書は自動では戻らない。
