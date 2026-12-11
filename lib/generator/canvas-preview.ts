@@ -36,7 +36,7 @@ export function coverLayoutOf(series: GeneratorDocument["series"]): CoverLayout 
   return series === "weekly" ? "weekly" : series === "monthly" ? "grid" : "collage";
 }
 
-function isoWeek(value: string): { year: number; number: number } {
+export function isoWeek(value: string): { year: number; number: number } {
   const source = new Date(`${value}T00:00:00.000Z`);
   const thursday = new Date(source), day = thursday.getUTCDay() || 7;
   thursday.setUTCDate(thursday.getUTCDate() + 4 - day);

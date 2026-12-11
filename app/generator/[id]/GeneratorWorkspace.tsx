@@ -13,6 +13,8 @@ import { getMemberShortName } from "@/lib/members";
 import type { ReleaseMasterAlbum } from "@/lib/types";
 import BulkExportButton from "../BulkExportButton";
 import BulkVideoExportButton from "../BulkVideoExportButton";
+import { CaptionDialog } from "../CaptionDialog";
+import { captionMonth, captionPages, defaultHeaderEmoji, mainCaption, pageCaption, weeklyCaption, weeklyCaptionWeek, weeklyCaptionWorks } from "@/lib/generator/caption";
 import MusicPanel from "../MusicPanel";
 import { decodeAudio, MusicProvider, useMusicStore, videoPage, type LocalAudio, type MusicHost } from "../music-store";
 import { forgetLegacyMusic, prepareUpload, readLegacyMusic, uploadAudio } from "../audio-files";
@@ -156,9 +158,7 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
   }, []);
 
   const wide = useMediaQuery("(min-width: 1280px)");
-  // iPhoneでは字間の調整を出さない（範囲選択がページのスクロールと両立しないため）。
-  // 保存済みの tracking / kerns はそのまま描画・保存され続ける。
-  const phone = useMediaQuery("(max-width: 639px), (pointer: coarse) and (max-height: 500px)");
+  // 2026-12-11 利用者の決定：スマホでもPCと同じ機能をすべて使えるようにする（以前は字間を出していなかった）。
   const items = useMemo(() => new Map(snapshot.document.items.map(item => [item.id, item])), [snapshot.document.items]);
   const previewDocument = useMemo<GeneratorDocument>(() => ({
     ...snapshot.document,
@@ -197,6 +197,28 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
   }), [localAudio, musicEditable]);
   const music = useMusicStore(previewDocument, musicHost);
   const [panelTab, setPanelTab] = useState<"image" | "music">("image");
+  // 投稿文（キャプション）。画面に出ている内容（未保存の修正を含む）から作る。保存はしない。
+  const [captionOpen, setCaptionOpen] = useState(false);
+  const [captionEmoji, setCaptionEmoji] = useState<string | null>(null);
+  const captionSeries = previewDocument.series;
+  const caption = useMemo(() => {
+    if (!captionOpen) return null;
+    if (captionSeries === "weekly") {
+      const emoji = captionEmoji ?? "🌊";
+      return { emoji, main: weeklyCaption(weeklyCaptionWeek(previewDocument), weeklyCaptionWorks(previewDocument), emoji), pages: [] };
+    }
+    const period = captionMonth(previewDocument), pages = captionPages(previewDocument);
+    const emoji = captionEmoji ?? defaultHeaderEmoji(captionSeries, period.month);
+    return {
+      emoji,
+      main: mainCaption(captionSeries, period, pages, emoji),
+      pages: pages.map(value => ({
+        key: `page-${value.no}`,
+        label: `画像 ${String(value.no).padStart(2, "0")}（${value.kind === "adopted" ? "採用" : "掲載"}）`,
+        value: pageCaption(captionSeries, value),
+      })),
+    };
+  }, [captionEmoji, captionOpen, captionSeries, previewDocument]);
   const musicAvailable = music.enabled && videoPage(previewPage);
   const showMusic = panelTab === "music" && musicAvailable;
   const musicStatus = previewPage ? music.status(previewPage) : null;
@@ -1457,7 +1479,7 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
             <Link
               href={`/generator/${documentId}/settings`}
               onClick={guardLink(`/generator/${documentId}/settings`)}
-              className="text-xs hover:underline"
+              className="hidden text-xs hover:underline sm:inline"
               style={{ color: "var(--text-secondary)" }}
             >
               共通設定
@@ -1465,13 +1487,13 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
             <Link
               href={`/generator/${documentId}/history`}
               onClick={guardLink(`/generator/${documentId}/history`)}
-              className="text-xs hover:underline"
+              className="hidden text-xs hover:underline sm:inline"
               style={{ color: "var(--text-secondary)" }}
             >
               変更履歴
             </Link>
             {!guideOpen && (
-              <button type="button" onClick={() => setGuideOpen(true)} className="text-xs hover:underline" style={{ color: "var(--text-secondary)" }}>
+              <button type="button" onClick={() => setGuideOpen(true)} className="hidden text-xs hover:underline sm:inline" style={{ color: "var(--text-secondary)" }}>
                 使い方
               </button>
             )}
@@ -1484,12 +1506,35 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
                 className="inline-flex min-h-9 cursor-pointer list-none items-center rounded-xl border px-3 text-xs hover:bg-white/5 [&::-webkit-details-marker]:hidden"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
-                読み込み ▾
+                <span className="hidden sm:inline">読み込み ▾</span>
+                <span className="sm:hidden">メニュー ▾</span>
               </summary>
               <div
-                className="absolute right-0 z-40 mt-1 w-72 space-y-1 rounded-xl border p-2 shadow-xl"
+                className="absolute right-0 z-40 mt-1 w-72 max-w-[calc(100vw-2rem)] space-y-1 rounded-xl border p-2 shadow-xl"
                 style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-card)" }}
               >
+                {/* スマホでは見出し行に並べきれないので、画面の移動もこのメニューへ入れる。 */}
+                <div className="space-y-1 border-b pb-1 sm:hidden" style={{ borderColor: "var(--border-subtle)" }}>
+                  <Link
+                    href={`/generator/${documentId}/settings`}
+                    onClick={event => { closeLoadMenu(); guardLink(`/generator/${documentId}/settings`)(event); }}
+                    className="block rounded-lg px-3 py-2 text-xs font-semibold hover:bg-white/5"
+                  >
+                    共通設定
+                  </Link>
+                  <Link
+                    href={`/generator/${documentId}/history`}
+                    onClick={event => { closeLoadMenu(); guardLink(`/generator/${documentId}/history`)(event); }}
+                    className="block rounded-lg px-3 py-2 text-xs font-semibold hover:bg-white/5"
+                  >
+                    変更履歴
+                  </Link>
+                  {!guideOpen && (
+                    <button type="button" onClick={() => { closeLoadMenu(); setGuideOpen(true); }} className="block w-full rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-white/5">
+                      使い方
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   disabled={busy}
@@ -1514,6 +1559,15 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
                 </button>
               </div>
             </details>
+            {/* 投稿文（キャプション）。Monthly／Japan／Weekly。 */}
+            <button
+              type="button"
+              onClick={() => setCaptionOpen(true)}
+              className="inline-flex min-h-9 items-center rounded-xl border px-3 text-xs hover:bg-white/5"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              キャプション
+            </button>
             {/* 全ページのPNGは文書単位の操作なので、ページごとの書き出しとは分けてここに置く。 */}
             <BulkExportButton document={previewDocument} pages={previewPages} canExport={unsavedLabels.length === 0} onStatus={setStatus} />
             {music.enabled && (
@@ -1551,6 +1605,18 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
             source={colorSource}
             known={Boolean(colorCandidates[previewPage.id])}
             onColors={rememberColors}
+          />
+        )}
+
+        {caption && (
+          <CaptionDialog
+            title="キャプション"
+            description="画像と同じ並びで作った投稿文です。直してからコピーできます。"
+            emoji={caption.emoji}
+            onEmoji={setCaptionEmoji}
+            main={caption.main}
+            pages={caption.pages}
+            onClose={() => setCaptionOpen(false)}
           />
         )}
 
@@ -1760,7 +1826,7 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
                         onImageUrl={url => session.uploadImageUrl(activeItem.id, url)}
                         selection={selection}
                         onSelection={next => setSelectionState({ ...next, itemId: activeItem.id, slotIndex: Math.min(slotIndex, Math.max(0, pageItems.length - 1)) })}
-                        allowTracking={!phone}
+                        allowTracking
                         pendingSource={Boolean(pendingSources[activeItem.id])}
                         onCancelSource={() => {
                           const id = activeItem.id;

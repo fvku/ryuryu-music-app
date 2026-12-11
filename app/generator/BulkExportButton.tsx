@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import type { CanvasPreviewPage } from "@/lib/generator/canvas-preview";
 import type { GeneratorDocument } from "@/lib/generator/model";
 import {
   archiveFileName,
+  type ArchiveEntry,
   BulkExportAborted,
   BulkExportBlocked,
   buildArchiveEntries,
@@ -19,6 +20,22 @@ import { Chip, type Tone } from "./ui";
  * ZIPのまとめ役（`getArchivePacker`）はまだ実装が無い。UIと逐次描画・進捗・中止だけ先に用意し、
  * まとめ役が入るまでは理由を添えて押せない状態で出す。
  */
+const noSubscription = () => () => {};
+
+/**
+ * 複数の画像ファイルをOSの共有シートへ渡せるスマホ・タブレットか。
+ * PCのブラウザにも共有シートはあるが、PCではZIPのままにする（指で操作する端末だけ切り替える）。
+ */
+function canShareFiles(): boolean {
+  try {
+    if (!window.matchMedia("(pointer: coarse)").matches) return false;
+    const probe = new File([new Uint8Array(1)], "probe.png", { type: "image/png" });
+    return typeof navigator.share === "function" && Boolean(navigator.canShare?.({ files: [probe, probe] }));
+  } catch {
+    return false;
+  }
+}
+
 export default function BulkExportButton({
   document: value,
   pages,
@@ -33,8 +50,11 @@ export default function BulkExportButton({
 }) {
   const { runtime } = useGeneratorRuntime();
   const [running, setRunning] = useState(false);
+  // 共有シートは「押した直後」にしか開けない（iOS Safari）。描き終えたら、もう一度押してもらって送る。
+  const [ready, setReady] = useState<File[] | null>(null);
   const abortRef = useRef(false);
   const packer = getArchivePacker();
+  const sharable = useSyncExternalStore(noSubscription, canShareFiles, () => false);
 
   const reason = !packer
     ? "まとめて1ファイルにする処理がまだ入っていません。"
@@ -45,8 +65,9 @@ export default function BulkExportButton({
         // 別の月の波で描いた画像は見た目が破綻しないので気づけない。ここで止める（runtime.tsxのwaveWarnings）
         : waveWarnings(runtime)[0] ?? null;
 
-  async function run() {
+  async function run(target: "zip" | "share") {
     if (!runtime || !packer) return;
+    setReady(null);
     abortRef.current = false;
     setRunning(true);
     // 検査と描画で1枚ずつ使い回す下書き用キャンバス。2400pxの本番描画とは別。
@@ -77,6 +98,11 @@ export default function BulkExportButton({
         }),
         shouldAbort: () => abortRef.current,
       });
+      if (target === "share") {
+        setReady(entries.map((entry: ArchiveEntry) => new File([entry.blob], entry.name, { type: "image/png" })));
+        onStatus({ tone: "info", text: `${entries.length}枚の準備ができました。「${entries.length}枚を送る」を押すと、写真への保存やInstagramへ送れます。` });
+        return;
+      }
       const blob = await packer(entries);
       const name = archiveFileName(value);
       const url = URL.createObjectURL(blob);
@@ -97,6 +123,40 @@ export default function BulkExportButton({
     } finally {
       setRunning(false);
     }
+  }
+
+  async function share() {
+    if (!ready) return;
+    try {
+      await navigator.share({ files: ready });
+      onStatus({ tone: "success", text: `${ready.length}枚をアプリへ送りました。` });
+      setReady(null);
+    } catch (error) {
+      if ((error as Error).name === "AbortError") return;
+      onStatus({ tone: "error", text: `アプリへ送れませんでした: ${(error as Error).message}` });
+    }
+  }
+
+  if (ready) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => void share()}
+          className="inline-flex min-h-9 items-center rounded-xl bg-violet-600 px-3 text-xs font-semibold text-white transition hover:bg-violet-500"
+        >
+          {ready.length}枚を送る
+        </button>
+        <button
+          type="button"
+          onClick={() => setReady(null)}
+          className="inline-flex min-h-9 items-center rounded-xl border px-3 text-xs hover:bg-white/5"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          やめる
+        </button>
+      </span>
+    );
   }
 
   if (running) {
@@ -122,11 +182,25 @@ export default function BulkExportButton({
         title={reason
           || `全${pages.length}枚を${archiveFileName(value)}にまとめます。`
             + (canExport ? "" : " 保存していない変更も含めて書き出します。")}
-        onClick={() => void run()}
+        onClick={() => void run(sharable ? "share" : "zip")}
         className="inline-flex min-h-9 items-center rounded-xl bg-violet-600 px-3 text-xs font-semibold text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:bg-violet-600/45 disabled:text-white/80 disabled:hover:bg-violet-600/45"
       >
-        全ページを書き出す（ZIP）
+        {sharable
+          ? <><span className="hidden sm:inline">全ページをアプリで送る</span><span className="sm:hidden">全ページを送る</span></>
+          : <><span className="hidden sm:inline">全ページを書き出す（ZIP）</span><span className="sm:hidden">全ページ（ZIP）</span></>}
       </button>
+      {/* スマホでもZIPが欲しいとき（ファイルAppへ保存する等）のために残す。 */}
+      {sharable && (
+        <button
+          type="button"
+          disabled={Boolean(reason)}
+          onClick={() => void run("zip")}
+          className="inline-flex min-h-9 items-center rounded-xl border px-3 text-xs hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          ZIP
+        </button>
+      )}
       {!packer && <Chip tone="info">準備中</Chip>}
     </span>
   );

@@ -132,7 +132,8 @@ export default function BulkVideoExportButton({ document: value, pages, onStatus
       className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
       style={{ borderColor: "var(--border-accent)", color: "#ddd6fe" }}
     >
-      全ページを動画つきで書き出す（ZIP）
+      <span className="hidden sm:inline">全ページを動画つきで書き出す（ZIP）</span>
+      <span className="sm:hidden">動画つき（ZIP）</span>
       {missing.length > 0 && <span className="rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">音楽未設定 {missing.length}</span>}
     </button>
   );
