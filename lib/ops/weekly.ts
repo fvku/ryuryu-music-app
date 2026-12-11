@@ -12,6 +12,7 @@
 import { google } from "googleapis";
 import { getGoogleAuth } from "@/lib/google-auth";
 import { getAccessToken } from "@/lib/spotify";
+import { fetchSeveral, isBulkAvailable, SEVERAL_LIMIT, type SeveralKind } from "@/lib/spotify-several";
 import { buildHeaderMap, getCol, indexToColumnLetter, SHEET_COL } from "@/lib/sheet-headers";
 import { generateAlbumUid } from "@/lib/uid";
 import { formatTimeTracks } from "@/lib/time-format";
@@ -214,6 +215,17 @@ async function fetchJson(url: string, token: string) {
   return res.json();
 }
 
+/**
+ * まとめて取得（使えなければ1件ずつ）。失敗は fetchJson と同じくエラーにする。
+ * 1件ずつで一部だけ取れなかったものは null のまま返す（候補から漏れるだけで、画面は止めない）
+ */
+async function fetchSeveralOrThrow<T>(kind: SeveralKind, ids: string[], token: string, market?: string): Promise<(T | null)[]> {
+  const result = await fetchSeveral<T>(kind, ids, { token, market });
+  if (!result.ok) throw new Error(`Spotify API エラー (${result.status})`);
+  if (result.failed > 0) console.warn(`Spotify: ${kind} ${result.failed}件を取得できませんでした`);
+  return result.items;
+}
+
 function releaseDateIso(value: string): string {
   const [y, m = "01", d = "01"] = (value ?? "").split("-");
   return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
@@ -244,35 +256,35 @@ export async function playlistCandidates(
   // 曲 → アルバムID（収録順を保つ）
   const albumOrder: string[] = [];
   const trackIds = embed.tracks.map((t) => t.trackId);
-  for (let i = 0; i < trackIds.length; i += 50) {
-    const data = await fetchJson(`https://api.spotify.com/v1/tracks?ids=${trackIds.slice(i, i + 50).join(",")}&market=JP`, token);
-    for (const track of data.tracks ?? []) {
+  for (let i = 0; i < trackIds.length; i += SEVERAL_LIMIT.tracks) {
+    const tracks = await fetchSeveralOrThrow<{ album?: { id?: string } }>("tracks", trackIds.slice(i, i + SEVERAL_LIMIT.tracks), token, "JP");
+    for (const track of tracks) {
       const id = track?.album?.id;
       if (id && !albumOrder.includes(id)) albumOrder.push(id);
     }
-    await sleep(150);
+    if (isBulkAvailable("tracks")) await sleep(150);
   }
 
   // アルバムの詳細（曲数・総尺・カバー・レーベル）
   const albums: SpotifyAlbumFull[] = [];
-  for (let i = 0; i < albumOrder.length; i += 20) {
-    const data = await fetchJson(`https://api.spotify.com/v1/albums?ids=${albumOrder.slice(i, i + 20).join(",")}&market=JP`, token);
-    for (const album of data.albums ?? []) if (album?.id) albums.push(album);
-    await sleep(150);
+  for (let i = 0; i < albumOrder.length; i += SEVERAL_LIMIT.albums) {
+    const chunk = await fetchSeveralOrThrow<SpotifyAlbumFull>("albums", albumOrder.slice(i, i + SEVERAL_LIMIT.albums), token, "JP");
+    for (const album of chunk) if (album?.id) albums.push(album);
+    if (isBulkAvailable("albums")) await sleep(150);
   }
 
   // 洋邦の判定に使うメイン名義のジャンル。取れなくても判定は続ける（ジャンル以外の手がかりで決まる）
   const genresByArtist = new Map<string, string[]>();
   if (mode === "mixed") {
     const artistIds = [...new Set(albums.map((a) => a.artists[0]?.id).filter((id): id is string => !!id))];
-    for (let i = 0; i < artistIds.length; i += 50) {
+    for (let i = 0; i < artistIds.length; i += SEVERAL_LIMIT.artists) {
       try {
-        const data = await fetchJson(`https://api.spotify.com/v1/artists?ids=${artistIds.slice(i, i + 50).join(",")}`, token);
-        for (const artist of data.artists ?? []) if (artist?.id) genresByArtist.set(artist.id, artist.genres ?? []);
+        const artists = await fetchSeveralOrThrow<{ id?: string; genres?: string[] }>("artists", artistIds.slice(i, i + SEVERAL_LIMIT.artists), token);
+        for (const artist of artists) if (artist?.id) genresByArtist.set(artist.id, artist.genres ?? []);
       } catch (e) {
         console.warn("artist genres unavailable:", e);
       }
-      await sleep(150);
+      if (isBulkAvailable("artists")) await sleep(150);
     }
   }
 
