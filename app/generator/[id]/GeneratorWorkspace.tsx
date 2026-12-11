@@ -14,7 +14,7 @@ import type { ReleaseMasterAlbum } from "@/lib/types";
 import BulkExportButton from "../BulkExportButton";
 import BulkVideoExportButton from "../BulkVideoExportButton";
 import { CaptionDialog } from "../CaptionDialog";
-import { captionMonth, captionPages, defaultHeaderEmoji, mainCaption, pageCaption } from "@/lib/generator/caption";
+import { captionMonth, captionPages, defaultHeaderEmoji, mainCaption, pageCaption, weeklyCaption, weeklyCaptionWeek, weeklyCaptionWorks } from "@/lib/generator/caption";
 import MusicPanel from "../MusicPanel";
 import { decodeAudio, MusicProvider, useMusicStore, videoPage, type LocalAudio, type MusicHost } from "../music-store";
 import { forgetLegacyMusic, prepareUpload, readLegacyMusic, uploadAudio } from "../audio-files";
@@ -200,10 +200,13 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
   // 投稿文（キャプション）。画面に出ている内容（未保存の修正を含む）から作る。保存はしない。
   const [captionOpen, setCaptionOpen] = useState(false);
   const [captionEmoji, setCaptionEmoji] = useState<string | null>(null);
-  const captionSeries = previewDocument.series === "weekly" ? null : previewDocument.series;
-  const captionAvailable = captionSeries !== null;
+  const captionSeries = previewDocument.series;
   const caption = useMemo(() => {
-    if (!captionOpen || !captionSeries) return null;
+    if (!captionOpen) return null;
+    if (captionSeries === "weekly") {
+      const emoji = captionEmoji ?? "🌊";
+      return { emoji, main: weeklyCaption(weeklyCaptionWeek(previewDocument), weeklyCaptionWorks(previewDocument), emoji), pages: [] };
+    }
     const period = captionMonth(previewDocument), pages = captionPages(previewDocument);
     const emoji = captionEmoji ?? defaultHeaderEmoji(captionSeries, period.month);
     return {
@@ -1556,17 +1559,15 @@ export default function GeneratorWorkspace({ initialSnapshot, actor }: { initial
                 </button>
               </div>
             </details>
-            {/* 投稿文（キャプション）。Monthly／Japanだけ（Weeklyは書式の見本がまだ無い）。 */}
-            {captionAvailable && (
-              <button
-                type="button"
-                onClick={() => setCaptionOpen(true)}
-                className="inline-flex min-h-9 items-center rounded-xl border px-3 text-xs hover:bg-white/5"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                キャプション
-              </button>
-            )}
+            {/* 投稿文（キャプション）。Monthly／Japan／Weekly。 */}
+            <button
+              type="button"
+              onClick={() => setCaptionOpen(true)}
+              className="inline-flex min-h-9 items-center rounded-xl border px-3 text-xs hover:bg-white/5"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              キャプション
+            </button>
             {/* 全ページのPNGは文書単位の操作なので、ページごとの書き出しとは分けてここに置く。 */}
             <BulkExportButton document={previewDocument} pages={previewPages} canExport={unsavedLabels.length === 0} onStatus={setStatus} />
             {music.enabled && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { captionMonth, captionPages, mainCaption, pageCaption, savedTracksCaption, workLines } from "../caption";
+import { captionMonth, captionPages, mainCaption, pageCaption, savedTracksCaption, weeklyCaption, weeklyCaptionWorks, workLines } from "../caption";
 import { fixture } from "./fixture";
 
 const work = (title: string, artist: string, trackNo: string, track: string, text = "") => ({ title, artist, trackNo, track, text });
@@ -67,5 +67,40 @@ describe("Instagram captions", () => {
     const caption = savedTracksCaption([{ title: "Flights", artist: "Noga Erez" }, { title: "Japan", artist: "Fontaines D.C." }]);
     expect(caption).toContain("から2曲を紹介✅\n━━━━━━━━━\n💿 Flights / Noga Erez\n💿 Japan / Fontaines D.C.\n━━━━━━━━━");
     expect(caption.endsWith("\n\n#newmusic #newrelease #releaseradar #discovermusic #newmusicalert")).toBe(true);
+  });
+
+  it("reproduces the Week 50 Weekly caption format", () => {
+    const caption = weeklyCaption({ year: 2026, number: 50 }, {
+      feature: [work("VISIONS IN THE NIGHT", "Kid Cudi", "", ""), work("冬玉", "折坂悠太", "", "")],
+      others: [work("HALLELUJAH", "Yogee New Waves", "", ""), work("[EP] Savanna", "Bialystocks", "", "")],
+    });
+    expect(caption).toBe([
+      "🌊 New Release 2026 Week 50 🌊",
+      "今週の新譜・おすすめリリース",
+      "",
+      "2026年第50週、漂流音楽が選ぶ今週の新譜🔥",
+      "━━━━━━━━━",
+      "📀 VISIONS IN THE NIGHT / Kid Cudi",
+      "📀 冬玉 / 折坂悠太",
+      "━━━━━━━━━",
+      "そのほかの注目リリース",
+      "HALLELUJAH / Yogee New Waves",
+      "[EP] Savanna / Bialystocks",
+      "━━━━━━━━━",
+      "今週、楽しみにしている一枚を教えてください。",
+      "#新譜 #newmusic #newrelease #musicdiscovery",
+    ].join("\n"));
+  });
+
+  it("takes Weekly works in page order", () => {
+    const document = fixture();
+    document.series = "weekly";
+    document.pages = [
+      { id: crypto.randomUUID(), kind: "feature", itemIds: [document.items[1].id], bgColor: null },
+      { id: crypto.randomUUID(), kind: "others", itemIds: [document.items[2].id, document.items[0].id], bgColor: null },
+    ];
+    const works = weeklyCaptionWorks(document);
+    expect(works.feature.map(value => value.title)).toEqual(["Album 1"]);
+    expect(works.others.map(value => value.title)).toEqual(["Album 2", "Album 0"]);
   });
 });

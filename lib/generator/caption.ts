@@ -1,4 +1,5 @@
 import type { Fields, GeneratorDocument } from "./model";
+import { isoWeek } from "./canvas-preview";
 
 /**
  * Instagram の投稿文（キャプション）。2026-12-11 追加。
@@ -128,5 +129,43 @@ export function savedTracksCaption(tracks: SavedTrackCaptionTrack[]): string {
     "あなたの最近のおすすめの一曲も教えてください。",
     "",
     "#newmusic #newrelease #releaseradar #discovermusic #newmusicalert",
+  ].join("\n");
+}
+
+export type WeeklyCaptionWorks = { feature: CaptionWork[]; others: CaptionWork[] };
+
+/** Weekly の作品。メイン（feature）とそのほか（others）をページ順に取り出す。 */
+export function weeklyCaptionWorks(document: GeneratorDocument): WeeklyCaptionWorks {
+  const items = new Map(document.items.map(item => [item.id, item]));
+  const pick = (kind: "feature" | "others") => document.pages
+    .filter(page => page.kind === kind)
+    .flatMap(page => page.itemIds.flatMap(id => {
+      const item = items.get(id);
+      return item ? [item.content.fields] : [];
+    }));
+  return { feature: pick("feature"), others: pick("others") };
+}
+
+/** Weekly の週番号（画像の表紙と同じ数え方）。 */
+export function weeklyCaptionWeek(document: Pick<GeneratorDocument, "period">): { year: number; number: number } {
+  const computed = isoWeek(document.period.start);
+  return { year: computed.year, number: document.period.weekNumber ?? computed.number };
+}
+
+const titleArtist = (work: CaptionWork) => [clean(work.title), clean(work.artist)].filter(Boolean).join(" / ");
+
+/** Weekly のキャプション。2026年 Week 50 の投稿文（Kohei が 2026-12-11 に貼ったもの）に合わせた。 */
+export function weeklyCaption(week: { year: number; number: number }, works: WeeklyCaptionWorks, emoji = "🌊"): string {
+  return [
+    `${emoji} New Release ${week.year} Week ${week.number} ${emoji}`,
+    "今週の新譜・おすすめリリース",
+    "",
+    `${week.year}年第${week.number}週、漂流音楽が選ぶ今週の新譜🔥`,
+    CAPTION_RULE,
+    ...works.feature.map(work => `📀 ${titleArtist(work)}`),
+    CAPTION_RULE,
+    ...(works.others.length ? ["そのほかの注目リリース", ...works.others.map(titleArtist), CAPTION_RULE] : []),
+    "今週、楽しみにしている一枚を教えてください。",
+    "#新譜 #newmusic #newrelease #musicdiscovery",
   ].join("\n");
 }
