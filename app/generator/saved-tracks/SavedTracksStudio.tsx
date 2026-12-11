@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { savedTracksCaption } from "@/lib/generator/caption";
+import { CaptionDialog } from "../CaptionDialog";
 import { signIn } from "next-auth/react";
 import Link from "next/link";
 import {
@@ -151,6 +153,10 @@ export default function SavedTracksStudio({
   const [truncated, setTruncated] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const canShare = useSyncExternalStore(noSubscription, () => typeof navigator.canShare === "function", () => false);
+  // 指で操作する端末では、全枚数をZIPではなく共有シートでまとめて送れるようにする（PCはZIPのまま）。
+  const touch = useSyncExternalStore(noSubscription, () => window.matchMedia("(pointer: coarse)").matches, () => false);
+  const [readyFiles, setReadyFiles] = useState<File[] | null>(null);
+  const [captionOpen, setCaptionOpen] = useState(false);
 
   useEffect(() => () => video?.close(), [video]);
 
@@ -258,15 +264,22 @@ export default function SavedTracksStudio({
     }
   }
 
-  async function exportAll() {
+  async function exportAll(target: "zip" | "share" = "zip") {
     const packer = getArchivePacker();
     if (!packer || slides.length === 0) return;
     setBusy(true);
+    setReadyFiles(null);
     try {
       const date = dateOf(slides[0]), entries = [];
       for (const [position, slide] of slides.entries()) {
         setStatus({ tone: "info", text: `PNGを生成しています… ${position + 1}/${slides.length}` });
         entries.push({ name: storyFileName(date, slide.index + 1), blob: await renderBlob(slide) });
+      }
+      if (target === "share") {
+        // 共有シートは押した直後にしか開けない（iOS Safari）ので、描き終えたらもう一度押してもらう。
+        setReadyFiles(entries.map(entry => new File([entry.blob], entry.name, { type: "image/png" })));
+        setStatus({ tone: "info", text: `${entries.length}枚の準備ができました。「${entries.length}枚を送る」を押すと、写真への保存やInstagramへ送れます。` });
+        return;
       }
       const name = storyArchiveName(date);
       downloadBlob(await packer(entries), name);
@@ -275,6 +288,17 @@ export default function SavedTracksStudio({
       reportError(`書き出せませんでした: ${(error as Error).message}`);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function shareReady() {
+    if (!readyFiles) return;
+    try {
+      await navigator.share({ files: readyFiles });
+      setStatus({ tone: "success", text: `${readyFiles.length}枚をアプリへ送りました。` });
+      setReadyFiles(null);
+    } catch (error) {
+      if ((error as Error).name !== "AbortError") reportError(`アプリへ送れませんでした: ${(error as Error).message}`);
     }
   }
 
@@ -287,6 +311,15 @@ export default function SavedTracksStudio({
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
+      {captionOpen && (
+        <CaptionDialog
+          title="キャプション"
+          description="選んだ曲から作った投稿文です。直してからコピーできます。"
+          main={savedTracksCaption(slides.map(slide => ({ title: slide.title, artist: slide.artist })))}
+          pages={[]}
+          onClose={() => setCaptionOpen(false)}
+        />
+      )}
       <Link href="/generator" className="inline-block text-xs text-violet-300 hover:underline">← 投稿画像ジェネレーター</Link>
       <div>
         <h1 className="text-2xl font-bold">Saved Tracks Stories画像</h1>
@@ -308,7 +341,7 @@ export default function SavedTracksStudio({
             <h2 className="text-sm font-semibold">曲を選ぶ <span className="font-normal" style={{ color: "var(--text-secondary)" }}>{slides.length}曲</span></h2>
             <SecondaryButton disabled={busy} onClick={() => void reload()} className="min-h-9 px-3 text-xs">再読込</SecondaryButton>
           </div>
-          <div className="max-h-[32rem] overflow-y-auto lg:max-h-[calc(100vh-9rem)]">
+          <div className="max-h-[18rem] overflow-y-auto sm:max-h-[32rem] lg:max-h-[calc(100vh-9rem)]">
             {groups.length === 0 && <p className="p-2 text-sm" style={{ color: "var(--text-secondary)" }}>曲がありません。</p>}
             {groups.map((group, groupIndex) => (
               <details key={group.date} open={groupIndex === 0} className="mb-1">
@@ -342,7 +375,7 @@ export default function SavedTracksStudio({
 
         <div className="min-w-0 space-y-4">
           {!active ? (
-            <Panel><p className="text-sm" style={{ color: "var(--text-secondary)" }}>左の一覧から曲を選んでください。</p></Panel>
+            <Panel><p className="text-sm" style={{ color: "var(--text-secondary)" }}><span className="hidden lg:inline">左の</span>一覧から曲を選んでください。</p></Panel>
           ) : (
             <>
               <div className="flex gap-2 overflow-x-auto pb-1" aria-label="画像の一覧">
@@ -362,7 +395,7 @@ export default function SavedTracksStudio({
               </div>
 
               <div className="grid items-start gap-4 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-                <div className="mx-auto w-full max-w-[20rem]">
+                <div className="mx-auto w-full max-w-[min(20rem,34dvh)] sm:max-w-[20rem]">
                   <StoryCanvas
                     slide={active}
                     video={video}
@@ -388,7 +421,18 @@ export default function SavedTracksStudio({
                     <div className="mt-4 flex flex-wrap gap-2">
                       <PrimaryButton disabled={busy || videoLoading} onClick={() => void exportOne(active, false)}>PNGを書き出す</PrimaryButton>
                       {canShare && <SecondaryButton disabled={busy || videoLoading} onClick={() => void exportOne(active, true)}>アプリで送る</SecondaryButton>}
-                      {slides.length > 1 && <SecondaryButton disabled={busy || videoLoading} onClick={() => void exportAll()}>全{slides.length}枚を書き出す（ZIP）</SecondaryButton>}
+                      {readyFiles ? (
+                        <>
+                          <PrimaryButton onClick={() => void shareReady()}>{readyFiles.length}枚を送る</PrimaryButton>
+                          <SecondaryButton onClick={() => setReadyFiles(null)}>やめる</SecondaryButton>
+                        </>
+                      ) : slides.length > 1 && (
+                        <>
+                          {canShare && touch && <SecondaryButton disabled={busy || videoLoading} onClick={() => void exportAll("share")}>全{slides.length}枚をアプリで送る</SecondaryButton>}
+                          <SecondaryButton disabled={busy || videoLoading} onClick={() => void exportAll()}>全{slides.length}枚を書き出す（ZIP）</SecondaryButton>
+                        </>
+                      )}
+                      <SecondaryButton onClick={() => setCaptionOpen(true)}>キャプション</SecondaryButton>
                     </div>
                   </Panel>
 

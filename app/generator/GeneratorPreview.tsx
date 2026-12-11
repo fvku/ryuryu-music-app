@@ -59,6 +59,7 @@ export default function GeneratorPreview({
   const preparedRef = useRef<LegacyPage | null>(null);
   const [status, setStatus] = useState("描画を準備しています…"), [warnings, setWarnings] = useState<string[]>([]);
   const [exporting, setExporting] = useState(false);
+  const [enlarged, setEnlarged] = useState(false);
   const [preparedSignature, setPreparedSignature] = useState<string | null>(null);
   const [rects, setRects] = useState<Rect[]>([]);
   // 動画は作品の画像（採用・掲載）だけ。曲と範囲は右パネルの「音楽」タブで決める。
@@ -247,7 +248,17 @@ export default function GeneratorPreview({
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex shrink-0 items-baseline justify-between gap-2">
         <h2 className="text-sm font-semibold">画像 {pageNumber}</h2>
-        <span className="text-xs" style={{ color: "var(--text-secondary)" }}>{pageLabel(page)}</span>
+        <span className="min-w-0 flex-1 truncate text-right text-xs" style={{ color: "var(--text-secondary)" }}>{pageLabel(page)}</span>
+        {/* スマホではプレビューを小さく留めて下の編集欄を見せる。細部を見るときだけ広げる。 */}
+        <button
+          type="button"
+          onClick={() => setEnlarged(value => !value)}
+          aria-pressed={enlarged}
+          className="shrink-0 self-center rounded-lg border px-2 py-0.5 text-[11px] sm:hidden"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          {enlarged ? "小さく" : "大きく"}
+        </button>
       </div>
       {/*
         主作業は1200px原寸に対する字間・行送りの詰めなので、縮尺が判断の精度をそのまま決める。
@@ -255,7 +266,7 @@ export default function GeneratorPreview({
         （ルートヘッダー・見出し行・状態行）と内側（見出し・状態行・出力行）の実測に合わせている。
       */}
       <div
-        className="relative mx-auto w-full max-w-[min(100%,44rem,max(14rem,52dvh))] shrink-0 overflow-hidden rounded-xl border bg-black xl:max-w-[min(100%,48rem,max(14rem,calc(100vh-23.5rem)))]"
+        className={`relative mx-auto w-full ${enlarged ? "max-sm:max-w-full" : "max-sm:max-w-[max(10rem,30dvh)]"} max-w-[min(100%,44rem,max(14rem,52dvh))] shrink-0 overflow-hidden rounded-xl border bg-black xl:max-w-[min(100%,48rem,max(14rem,calc(100vh-23.5rem)))]`}
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <canvas
@@ -288,33 +299,35 @@ export default function GeneratorPreview({
       {/* 案内・直前の結果・背景色の断りを1行に畳む。ここの縦はそのままプレビューの大きさに効く。 */}
       <p role="status" className="shrink-0 text-[11px] leading-4" style={{ color: "var(--text-secondary)" }}>
         {status}
-        <span className="mx-1">·</span>
-        {interactionHint}
+        <span className="mx-1 max-sm:hidden">·</span>
+        <span className="max-sm:hidden">{interactionHint}</span>
         {!page.bgColor && page.kind !== "cover" && <span className="ml-1 text-amber-300">背景色は未設定（プレビューだけ仮の色）。</span>}
       </p>
 
       {/* 出力できない理由は、出力ボタンと同じ視野に置く。 */}
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {/* 「保存」はみんなのデータへの確定だけに使う。画像は「書き出す」（2026-09-18、利用者の指定）。 */}
-        <PrimaryButton disabled={exporting || !runtime || blocked || preparedSignature !== signature} onClick={() => void exportPng(false)}>PNGを書き出す</PrimaryButton>
+        <PrimaryButton disabled={exporting || !runtime || blocked || preparedSignature !== signature} className="max-sm:min-h-9 max-sm:px-3 max-sm:text-xs" onClick={() => void exportPng(false)}><span className="hidden sm:inline">PNGを書き出す</span><span className="sm:hidden">PNG</span></PrimaryButton>
         {/* 中身はOSの共有シート（LINE・Instagramなど）。非対応のブラウザでは書き出しになる。 */}
-        <SecondaryButton disabled={exporting || !runtime || blocked || preparedSignature !== signature} onClick={() => void exportPng(true)}>アプリで送る</SecondaryButton>
+        <SecondaryButton disabled={exporting || !runtime || blocked || preparedSignature !== signature} className="max-sm:min-h-9 max-sm:px-3 max-sm:text-xs" onClick={() => void exportPng(true)}><span className="hidden sm:inline">アプリで送る</span><span className="sm:hidden">送る</span></SecondaryButton>
         {musicStatus && (videoRunning ? (
-          <SecondaryButton onClick={() => { videoAbortRef.current = true; }}>動画の書き出しを中止</SecondaryButton>
+          <SecondaryButton className="max-sm:min-h-9 max-sm:px-3 max-sm:text-xs" onClick={() => { videoAbortRef.current = true; }}>動画の書き出しを中止</SecondaryButton>
         ) : (
           <SecondaryButton
             disabled={exporting || !runtime || blocked || preparedSignature !== signature}
+            className="max-sm:min-h-9 max-sm:px-3 max-sm:text-xs"
             title={musicStatus.ready ? "右の「音楽」タブの曲と範囲で、この画像の動画（MP4・1080px）を書き出します。" : `${musicStatus.reason}。右の「音楽」タブで設定します。`}
             onClick={() => void exportVideo()}
           >
-            動画を書き出す{!musicStatus.ready && <span className="text-[11px] text-amber-300">（音楽未設定）</span>}
+            <span className="hidden sm:inline">動画を書き出す</span><span className="sm:hidden">動画</span>
+            {!musicStatus.ready && <span className="text-[11px] text-amber-300">（音楽未設定）</span>}
           </SecondaryButton>
         ))}
         {/* 書き出した動画をOSの共有シートへ。画像か音楽の設定を変えたら消える（古い動画を送らないため）。 */}
         {sharableVideo && !videoRunning && (
-          <SecondaryButton disabled={exporting} onClick={() => void shareVideo()}>動画をアプリで送る</SecondaryButton>
+          <SecondaryButton disabled={exporting} className="max-sm:min-h-9 max-sm:px-3 max-sm:text-xs" onClick={() => void shareVideo()}>動画をアプリで送る</SecondaryButton>
         )}
-        <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{value.theme.outputSize}px</span>
+        <span className="text-[11px] max-sm:hidden" style={{ color: "var(--text-secondary)" }}>{value.theme.outputSize}px</span>
         {blocked && (
           <details
             className="min-w-0 basis-full rounded-xl border px-3 py-1.5 text-[11px] xl:basis-auto"

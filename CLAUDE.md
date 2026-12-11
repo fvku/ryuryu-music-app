@@ -58,6 +58,7 @@
 - `lib/release-master-albums.ts` — Release Master の作品一覧の読み込み（`/api/release-master` と通知のアラートで共用）
 - `lib/spotify-several.ts` — 作品・曲・アーティストのまとめて取得（`?ids=`）。2026-02にSpotifyが新規アプリから外した機能で、このアプリは延期扱いで今も使える（2026-12-11確認）。403/404/410が返ったら1件ずつの取得へ自動で切り替える。まとめて取得を新しく書くときはこれを通す
 - `app/weekly/page.tsx` — 今週のリリース作業（Weekly投稿の準備を1ページで案内。コアは `lib/ops/weekly.ts`・`lib/weekly/`）
+- `lib/generator/caption.ts` — Instagramの投稿文（キャプション）の下書き。Monthly／Japan（メイン＋画像ごと）と Saved Tracks。書式は過去の投稿文（Release Master の F用タブの完成版）に合わせている。画面は `app/generator/CaptionDialog.tsx`（直してコピー。保存しない）
 - `lib/ops/fill-listeners.ts` — Spotify月間リスナー数の取得（旧GAS `fetchMonthlyListeners` の移植）
 - `app/page.tsx` — ホーム（アルバム一覧、フィルター）
 - `app/recommend/page.tsx` — タイムライン（レコメンド＋レビュー）
