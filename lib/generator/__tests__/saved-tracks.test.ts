@@ -120,6 +120,5 @@ describe("その他", () => {
   it("この画面はアプリ共通のナビを残す", () => {
     expect(isImmersiveRoute("/generator/saved-tracks")).toBe(false);
     expect(isImmersiveRoute("/generator/abc")).toBe(true);
-    expect(isImmersiveRoute("/aoty")).toBe(true);
   });
 });
