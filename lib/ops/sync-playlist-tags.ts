@@ -22,6 +22,7 @@
 
 import { google } from "googleapis";
 import { getAccessToken } from "@/lib/spotify";
+import { fetchSeveral, isBulkAvailable, SEVERAL_LIMIT } from "@/lib/spotify-several";
 import { getGoogleAuth } from "@/lib/google-auth";
 import { isInSheetDateRange, type SheetDateRange } from "@/lib/weekly/week";
 import {
@@ -50,6 +51,22 @@ const EMBED_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
 function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
+
+/** 曲→アルバムの解決にかけてよい時間。まとめて取得なら十数秒で終わるので、実際に効くのは1件ずつの取得になったとき */
+const RESOLVE_BUDGET_MS = 150_000;
+
+function shuffle<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+interface SpotifyArtistRef { id?: string; name?: string }
+interface SpotifyAlbumLite { id?: string; name?: string; release_date?: string; artists?: SpotifyArtistRef[] }
+interface SpotifyTrackLite { id?: string; artists?: SpotifyArtistRef[]; album?: SpotifyAlbumLite }
 
 /** 429（レート制限）は Retry-After に従って数回まで待ち直す */
 async function fetchWithRetry(url: string, init?: RequestInit, attempts = 3): Promise<Response> {
@@ -250,40 +267,46 @@ interface TrackAlbum extends Credits {
 async function resolveAlbums(
   trackIds: string[],
   token: string,
-  market?: string
+  market?: string,
+  deadline?: number
 ): Promise<{ albums: Map<string, TrackAlbum>; errors: string[] }> {
   const out = new Map<string, TrackAlbum>();
   const errors: string[] = [];
+  let unresolved = 0;
 
-  for (let i = 0; i < trackIds.length; i += 50) {
-    const chunk = trackIds.slice(i, i + 50);
-    const marketParam = market ? `&market=${market}` : "";
-    const res = await fetchWithRetry(`https://api.spotify.com/v1/tracks?ids=${chunk.join(",")}${marketParam}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
-    if (!res.ok) {
+  for (let i = 0; i < trackIds.length; i += SEVERAL_LIMIT.tracks) {
+    const chunk = trackIds.slice(i, i + SEVERAL_LIMIT.tracks);
+    if (deadline !== undefined && Date.now() >= deadline) {
+      unresolved += trackIds.length - i;
+      break;
+    }
+    const result = await fetchSeveral<SpotifyTrackLite>("tracks", chunk, { token, market, fetcher: fetchWithRetry, deadline });
+    if (!result.ok) {
       // 1チャンク落ちても全体は続行する（追記方式なので再実行で埋まる）
-      errors.push(`トラック情報の取得に失敗しました (${res.status})`);
+      errors.push(`トラック情報の取得に失敗しました (${result.status})`);
       continue;
     }
+    if (result.failed > 0) errors.push(`トラック情報の取得に${result.failed}件失敗しました`);
+    unresolved += chunk.length - result.processed;
 
-    const data = await res.json();
-    for (const track of data.tracks ?? []) {
+    for (const track of result.items) {
       if (!track?.id || !track?.album?.id) continue;
       out.set(track.id, {
         albumId: track.album.id,
         albumName: track.album.name ?? "",
-        albumArtist: (track.album.artists ?? []).map((a: { name: string }) => a.name).join(", "),
+        albumArtist: (track.album.artists ?? []).map((a) => a.name).join(", "),
         releaseMonth: releaseDateToMonth(track.album.release_date ?? ""),
         // 曲のクレジットとアルバムのクレジットの両方を見る。
         // 客演だけの曲もそのアーティストの曲として数える
         ...collectCredits([...(track.artists ?? []), ...(track.album.artists ?? [])]),
       });
     }
-    if (i + 50 < trackIds.length) await sleep(120);
+    if (result.mode === "bulk" && i + SEVERAL_LIMIT.tracks < trackIds.length) await sleep(120);
   }
 
+  if (unresolved > 0) {
+    errors.push(`時間内に終わらず、${unresolved}曲を解決できませんでした（次回以降の実行で順に埋まります）`);
+  }
   return { albums: out, errors };
 }
 
@@ -302,13 +325,10 @@ async function resolveAlbumArtists(
 
   const fetchChunk = async (chunk: string[]): Promise<void> => {
     if (chunk.length === 0) return;
-    const res = await fetchWithRetry(`https://api.spotify.com/v1/albums?ids=${chunk.join(",")}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
-    if (!res.ok) {
+    const result = await fetchSeveral<SpotifyAlbumLite>("albums", chunk, { token, fetcher: fetchWithRetry });
+    if (!result.ok) {
       if (chunk.length === 1) {
-        log(`  アルバム ${chunk[0]} のクレジットを取得できませんでした (${res.status})`);
+        log(`  アルバム ${chunk[0]} のクレジットを取得できませんでした (${result.status})`);
         return;
       }
       const half = Math.ceil(chunk.length / 2);
@@ -316,17 +336,17 @@ async function resolveAlbumArtists(
       await fetchChunk(chunk.slice(half));
       return;
     }
+    if (result.failed > 0) log(`  アルバム${result.failed}件のクレジットを取得できませんでした`);
 
-    const data = await res.json();
-    for (const album of data.albums ?? []) {
+    for (const album of result.items) {
       if (!album?.id) continue;
       out.set(album.id, collectCredits(album.artists ?? []));
     }
   };
 
-  for (let i = 0; i < albumIds.length; i += 20) {
-    await fetchChunk(albumIds.slice(i, i + 20));
-    if (i + 20 < albumIds.length) await sleep(120);
+  for (let i = 0; i < albumIds.length; i += SEVERAL_LIMIT.albums) {
+    await fetchChunk(albumIds.slice(i, i + SEVERAL_LIMIT.albums));
+    if (isBulkAvailable("albums") && i + SEVERAL_LIMIT.albums < albumIds.length) await sleep(120);
   }
 
   return out;
@@ -440,8 +460,13 @@ export async function buildPlaylistIndex(
 
   const resolved = new Map<string, TrackAlbum[]>();
   const resolveErrors: string[] = [];
-  for (const market of [undefined, "JP"]) {
-    const { albums, errors } = await resolveAlbums(uniqueTrackIds, token, market);
+  // まとめて取得が使えず1件ずつになったときは、時間を区切り（Cronの上限300秒に収める）、
+  // 市場指定なしの2周目も省く。並びを毎回混ぜて、打ち切られても日をまたいで全曲に行き渡らせる
+  const deadline = Date.now() + RESOLVE_BUDGET_MS;
+  const trackOrder = shuffle(uniqueTrackIds);
+  for (const market of ["JP", undefined]) {
+    if (market === undefined && !isBulkAvailable("tracks")) break;
+    const { albums, errors } = await resolveAlbums(trackOrder, token, market, deadline);
     resolveErrors.push(...errors);
     for (const [trackId, album] of albums) {
       const list = resolved.get(trackId) ?? [];

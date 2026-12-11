@@ -18,6 +18,7 @@
 import { google } from "googleapis";
 import { getGoogleAuth } from "@/lib/google-auth";
 import { getAccessToken } from "@/lib/spotify";
+import { fetchSeveral, isBulkAvailable, SEVERAL_LIMIT } from "@/lib/spotify-several";
 import { buildHeaderMap, indexToColumnLetter, SHEET_COL } from "@/lib/sheet-headers";
 import { parseAlbumId } from "@/lib/playlist-sources";
 import { isInSheetDateRange, type SheetDateRange } from "@/lib/weekly/week";
@@ -83,23 +84,21 @@ async function fetchMonthlyListeners(artistId: string): Promise<number | null> {
   return parseMonthlyListeners(await res.text());
 }
 
-/** アルバムIDから先頭のアーティストIDを引く（20件ずつ） */
+/** アルバムIDから先頭のアーティストIDを引く（20件ずつ。まとめて取得が使えなければ1件ずつ） */
 async function resolveAlbumArtists(albumIds: string[], token: string): Promise<Map<string, { id: string; name: string }>> {
   const out = new Map<string, { id: string; name: string }>();
-  for (let i = 0; i < albumIds.length; i += 20) {
-    const chunk = albumIds.slice(i, i + 20);
-    const res = await fetchWithRetry(`https://api.spotify.com/v1/albums?ids=${chunk.join(",")}&market=JP`, {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
-    if (res.ok) {
-      const data = await res.json();
-      for (const album of data.albums ?? []) {
-        const artist = (album?.artists ?? []).find((a: { id?: string }) => a?.id && a.id !== VARIOUS_ARTISTS_ID);
-        if (album?.id && artist) out.set(album.id, { id: artist.id, name: artist.name ?? "" });
+  for (let i = 0; i < albumIds.length; i += SEVERAL_LIMIT.albums) {
+    const chunk = albumIds.slice(i, i + SEVERAL_LIMIT.albums);
+    const result = await fetchSeveral<{ id?: string; artists?: { id?: string; name?: string }[] }>(
+      "albums", chunk, { token, market: "JP", fetcher: fetchWithRetry },
+    );
+    if (result.ok) {
+      for (const album of result.items) {
+        const artist = (album?.artists ?? []).find((a) => a?.id && a.id !== VARIOUS_ARTISTS_ID);
+        if (album?.id && artist?.id) out.set(album.id, { id: artist.id, name: artist.name ?? "" });
       }
     }
-    if (i + 20 < albumIds.length) await sleep(150);
+    if (isBulkAvailable("albums") && i + SEVERAL_LIMIT.albums < albumIds.length) await sleep(150);
   }
   return out;
 }
