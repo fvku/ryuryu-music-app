@@ -79,6 +79,7 @@
 | `assign-uids.ts` | Release Master のUID列採番（dry-run / --apply、冪等） |
 | `backfill-album-uids.ts` | scores/bookmarks/recommendations にRMのUIDを紐付け（dry-run / --apply、冪等） |
 | `repair-album-uids.ts` | albumUid が作品名と食い違う行を、RMの作品名＋アーティスト名（決まらなければ作品名だけ）で付け直す（dry-run / --apply、冪等）。2026-11-10に本番で34件見つかった |
+| `spotify-authorize-account.ts` | 漂流音楽のSpotifyアカウントの refresh_token を取り出す（一度だけ。Saved Tracks用） |
 | `sync-playlist-tags.ts` | 登録プレイリストの収録曲からRMの`memo`（旧playlist）列を更新（dry-run / --apply / --init-column） |
 
 ### fill-time-tracks.ts のオプション
@@ -178,7 +179,11 @@ Release Master の `memo`（旧playlist）列に「そのアルバムがどの�
 毎週月曜のストーリー投稿（1080×1920）を、プレイリスト「Hyoryu's Saved Tracks」（`6stewW41e2gvYLcg5sRYSK`）から作る画面（2026-11-08〜）。デザインはFigmaの Saved_1〜3（Weekly_Currents ページ）。
 
 - データの保存はしない。選曲・文字の修正・背景の選択はその場限りで、Supabaseの共有文書とは無関係
-- 曲は公式API（`/v1/playlists/<id>/tracks`、Client Credentials）で読む。自分たちの公開プレイリストなのでエディトリアルと違って通る。追加日時は `added_at`
+- 曲は公式APIで読む。追加日時は `added_at`。読み方は上から順に試す（`lib/generator/saved-tracks-source.ts`）
+  1. 漂流音楽のアカウント（プレイリストの持ち主・無料プラン）として `/v1/playlists/<id>/items`。2027-01-07からの新規約では `/tracks` が無くなり、`/items` は自分のプレイリストしか曲を返さないため（曲は `track` → `item` に改名。`fields` で絞らない）
+  2. 同じアカウントで `/tracks`
+  3. アプリとして（Client Credentials）`/tracks`。トークン未設定なら最初からこれだけ
+- 漂流音楽アカウントのトークンは環境変数 `SPOTIFY_ACCOUNT_REFRESH_TOKEN`（`lib/spotify-account.ts`）。取り出しは `scripts/spotify-authorize-account.ts`。Development Mode なので、このアカウントを開発者画面の User Management（最大5人。再生用にメンバーが使う枠と共通）に入れておく。Premium が要るのはアプリの持ち主（Kohei）だけ
 - 版面の数値と文字の収め方は `lib/generator/saved-tracks.ts`、描画は `app/generator/saved-tracks/story-canvas.ts`
 - 文字の中心は帯の中央（540）ではなく537。Figmaの文字枠の実測値
 - 帯のFigma Glassエフェクトは Canvas で再現できないので、光る縁の細線で近似している
@@ -219,7 +224,7 @@ Monthly／Japanの表紙（画像01）は作品のジャケットだけで作る
 
 定期確認はClaudeの `ryuryu-cron-watch` が毎日13:30 JSTに行う（Codexの定期タスクは停止済み。頼まれたときだけ調査する）。
 
-環境変数（Vercel Production）: Google（`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`GOOGLE_SERVICE_ACCOUNT_KEY`）、Sheets（`GOOGLE_SPREADSHEET_ID`・`RELEASE_MASTER_SPREADSHEET_ID`）、認証（`NEXTAUTH_URL`・`NEXTAUTH_SECRET`・`ALLOWED_MEMBER_EMAILS`。ローカルは `AUTH_URL`/`NEXTAUTH_URL` を `http://127.0.0.1:3000` に揃える）、Spotify（`SPOTIFY_CLIENT_ID`・`SPOTIFY_CLIENT_SECRET`）、外部ツール用（`RELEASE_MASTER_API_TOKEN`）、Cron（`CRON_SECRET`）、ジェネレーター（`GENERATOR_ENABLED`・`SUPABASE_URL`・`SUPABASE_SERVICE_ROLE_KEY`、音声は `B2_KEY_ID`・`B2_APPLICATION_KEY`・`B2_BUCKET`・`B2_ENDPOINT`）。`VAPID_*` は未マージの Web Push 用。
+環境変数（Vercel Production）: Google（`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`GOOGLE_SERVICE_ACCOUNT_KEY`）、Sheets（`GOOGLE_SPREADSHEET_ID`・`RELEASE_MASTER_SPREADSHEET_ID`）、認証（`NEXTAUTH_URL`・`NEXTAUTH_SECRET`・`ALLOWED_MEMBER_EMAILS`。ローカルは `AUTH_URL`/`NEXTAUTH_URL` を `http://127.0.0.1:3000` に揃える）、Spotify（`SPOTIFY_CLIENT_ID`・`SPOTIFY_CLIENT_SECRET`・`SPOTIFY_ACCOUNT_REFRESH_TOKEN`）、外部ツール用（`RELEASE_MASTER_API_TOKEN`）、Cron（`CRON_SECRET`）、ジェネレーター（`GENERATOR_ENABLED`・`SUPABASE_URL`・`SUPABASE_SERVICE_ROLE_KEY`、音声は `B2_KEY_ID`・`B2_APPLICATION_KEY`・`B2_BUCKET`・`B2_ENDPOINT`）。`VAPID_*` は未マージの Web Push 用。
 
 ## 注意事項
 
