@@ -7,11 +7,13 @@
  *
  * 実行:
  *   npx tsx scripts/spotify-authorize-account.ts
+ *   npx tsx scripts/spotify-authorize-account.ts --out=.spotify-account-token   # 画面に出さずファイルへ書く
  * 表示されたURLをブラウザで開き、漂流音楽のアカウントでログインして許可する。
  * 出てきた refresh_token を Vercel の環境変数 SPOTIFY_ACCOUNT_REFRESH_TOKEN（Production）に入れて再デプロイする。
  * 最後に、そのトークンで Saved Tracks が読めるかを試して結果を表示する。
  */
 import { config } from "dotenv";
+import fs from "fs";
 import http from "http";
 import path from "path";
 import { randomBytes } from "crypto";
@@ -19,6 +21,8 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 config({ path: path.resolve(__dirname, "../.env.local") });
+
+const OUT_FILE = process.argv.find((a) => a.startsWith("--out="))?.slice("--out=".length);
 
 const PORT = 8888;
 const REDIRECT_URI = `http://127.0.0.1:${PORT}/callback`;
@@ -96,6 +100,12 @@ const server = http.createServer(async (req, res) => {
     if (!token.refresh_token) throw new Error("refresh_token が返りませんでした");
     console.log("\nSaved Tracks の読み取りを試します...");
     await check(token.access_token);
+    if (OUT_FILE) {
+      fs.writeFileSync(OUT_FILE, token.refresh_token, { mode: 0o600 });
+      console.log(`\nrefresh_token を ${path.resolve(OUT_FILE)} に書きました（画面には出していません）。`);
+      console.log("中身を Vercel の環境変数 SPOTIFY_ACCOUNT_REFRESH_TOKEN（Production）に入れて再デプロイし、ファイルは消してください。");
+      return;
+    }
     console.log("\n次の値を Vercel の環境変数 SPOTIFY_ACCOUNT_REFRESH_TOKEN（Production）に入れて再デプロイしてください。");
     console.log("この値はパスワードと同じ扱いです。チャットやシートに貼らないでください。\n");
     console.log(token.refresh_token);
