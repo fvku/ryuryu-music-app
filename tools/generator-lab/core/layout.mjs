@@ -330,6 +330,9 @@ const Layout = (() => {
       // 🔴 2026-09-17：下のTYPE.body.sizeを31→26へ訂正したのに伴い、収まる最小行送りも26へ下げた
       // （字が小さくなった分、より多くの行数が収まる＝最大33行）。行送りがこれを下回ったら出力不可。
       MIN_LEAD: 26,
+      // 行送りの上限。🔵 2026-12-18 Koheiの依頼：件数が少ない週（5件）は870pxを5で割ると174px空き、
+      // 間が空きすぎた。上限で頭打ちにしたら、行のかたまりを天地の中央に置く（28行級の週は従来どおり）。
+      MAX_LEAD: 44,
       TYPE: {
         // 🔴 2026-09-14訂正：71→72。総当たり実測（サイズ×太さ）で2026#36・2026#37どちらも
         // 72px・Regular(400)が幅差1px未満・塗り差3%以内で最良だった（71pxは幅が5px前後不足）。
@@ -359,8 +362,10 @@ const Layout = (() => {
         const n = Math.max(1, lineCount || 1);
         const { BOX } = WEEKLY.OTHERS.BODY;
         if (n === 1) return { lead: 0, baseline: BOX.y + BOX.h / 2 + WEEKLY.OTHERS.CENTER_OFFSET };
-        const lead = Math.floor(BOX.h / n);
-        return { lead, baseline: BOX.y + lead / 2 + WEEKLY.OTHERS.CENTER_OFFSET };
+        const lead = Math.min(Math.floor(BOX.h / n), WEEKLY.OTHERS.MAX_LEAD);
+        // 上限で頭打ちになったときは余った天地を上下に等分する（上限未満なら余りは端数だけで従来と同じ位置）。
+        const top = lead === WEEKLY.OTHERS.MAX_LEAD ? BOX.y + (BOX.h - lead * n) / 2 : BOX.y;
+        return { lead, baseline: top + lead / 2 + WEEKLY.OTHERS.CENTER_OFFSET };
       },
       fits(lineCount) {
         const n = Math.max(1, lineCount || 1);
