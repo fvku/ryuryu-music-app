@@ -106,17 +106,10 @@ test('件数が変わると天地幅(870px)を均等に割り直す（詰める�
   const tight = L.WEEKLY.OTHERS.layoutFor(40);
   assert.ok(tight.lead < 29, `件数が増えれば行送りは詰まるはず: ${tight.lead}`);
 });
-test('件数が少ない週は行送りがMAX_LEAD(44px)で頭打ちになり、行のかたまりを天地の中央に置く（2026-12-18）', () => {
-  const { MAX_LEAD, CENTER_OFFSET } = L.WEEKLY.OTHERS;
-  const { BOX } = L.WEEKLY.OTHERS.BODY;
-  assert.strictEqual(MAX_LEAD, 44);
-  const five = L.WEEKLY.OTHERS.layoutFor(5);
-  assert.strictEqual(five.lead, 44);
-  const first = five.baseline - CENTER_OFFSET - five.lead / 2;
-  const last = first + 5 * five.lead;
-  assert.strictEqual(first - BOX.y, BOX.y + BOX.h - last);   // 上下の余白が等しい
-  // 上限ちょうど手前（19行=45px→44px）も同じ規則、20行（43px）は従来どおり上端から
-  assert.strictEqual(L.WEEKLY.OTHERS.layoutFor(19).lead, 44);
+test('件数が少ない週は行送りがMAX_LEAD(44px)で頭打ちになり、開始位置は上揃え（2026-12-18）', () => {
+  assert.strictEqual(L.WEEKLY.OTHERS.MAX_LEAD, 44);
+  assert.deepStrictEqual(L.WEEKLY.OTHERS.layoutFor(5), { lead: 44, baseline: 222 + 44 / 2 + 11.7 });
+  assert.deepStrictEqual(L.WEEKLY.OTHERS.layoutFor(19), { lead: 44, baseline: 222 + 44 / 2 + 11.7 });
   assert.deepStrictEqual(L.WEEKLY.OTHERS.layoutFor(20), { lead: 43, baseline: 222 + 43 / 2 + 11.7 });
 });
 test('1行だけなら天地の中央に置く（bodyLayoutForのn===1と同じ規則）', () => {
